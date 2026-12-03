@@ -61,6 +61,10 @@ pub fn draw_grid(
     y_top: f32,
     y_end: f32,
 ) {
+    if ana.free_time {
+        draw_time_grid(p, start, view_len, pps, tx, label_y, y_top, y_end);
+        return;
+    }
     let spb = ana.spb();
     let bars = ana.bar_starts();
     let bar_px = (ana.bar_len() as f32 * pps).max(1.0);
@@ -110,6 +114,27 @@ pub fn draw_grid(
             let x = tx(t);
             p.line_segment([pos2(x, y_top), pos2(x, y_end)], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 170, 60, 110)));
         }
+    }
+}
+
+/// Songs in free tempo: a ruler in minutes and seconds instead of the bars.
+#[allow(clippy::too_many_arguments)]
+fn draw_time_grid(p: &Painter, start: f64, view_len: f64, pps: f32, tx: &dyn Fn(f64) -> f32, label_y: f32, y_top: f32, y_end: f32) {
+    // label step: the first one leaving room for "00:00"
+    let step = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0].into_iter().find(|s| *s as f32 * pps >= 50.0).unwrap_or(300.0);
+    let fine = if step <= 2.0 { step / 4.0 } else { step / 5.0 };
+    let mut t = (start / fine).floor() * fine;
+    while t <= start + view_len + fine {
+        let x = tx(t);
+        let major = ((t / step).round() * step - t).abs() < 1e-6;
+        if major {
+            p.line_segment([pos2(x, y_top), pos2(x, y_end)], Stroke::new(1.0_f32, Color32::from_rgb(60, 60, 78)));
+            let s = t.max(0.0).round() as i64;
+            p.text(pos2(x + 2.0, label_y), egui::Align2::LEFT_TOP, format!("{:02}:{:02}", s / 60, s % 60), egui::FontId::monospace(10.0), Color32::from_rgb(150, 150, 165));
+        } else if fine as f32 * pps > 8.0 {
+            p.line_segment([pos2(x, y_top + 6.0), pos2(x, y_end)], Stroke::new(0.5_f32, Color32::from_rgb(30, 30, 40)));
+        }
+        t += fine;
     }
 }
 

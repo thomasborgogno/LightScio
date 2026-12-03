@@ -187,15 +187,22 @@ impl App {
             let t = self.now();
             let (bb, bpm, sec) = match self.cur_song() {
                 Some(s) => (
-                    s.analysis.as_ref().map(|a| a.bar_beat(t)).unwrap_or_default(),
+                    s.analysis.as_ref().filter(|a| !a.free_time).map(|a| a.bar_beat(t)).unwrap_or_default(),
                     s.analysis.as_ref().map(|a| a.bpm).unwrap_or(0.0),
                     s.section_at(t).map(|i| s.sections[i].label.clone()).unwrap_or_default(),
                 ),
                 None => (String::new(), 0.0, String::new()),
             };
             ui.label(RichText::new(fmt_time(t)).monospace().size(20.0).color(Color32::from_rgb(255, 210, 90)));
-            ui.label(RichText::new(crate::i18n::t(&format!("battuta {bb}"))).monospace());
-            ui.label(RichText::new(crate::i18n::t(&format!("{bpm:.1} BPM"))).monospace().color(Color32::GRAY));
+            if !bb.is_empty() {
+                ui.label(RichText::new(crate::i18n::t(&format!("battuta {bb}"))).monospace());
+            }
+            let free = self.cur_song().and_then(|s| s.analysis.as_ref()).map(|a| a.free_time).unwrap_or(false);
+            if free {
+                ui.label(RichText::new(crate::i18n::t(&format!("⌛ tempo libero · ~{bpm:.0} BPM"))).monospace().color(Color32::GRAY));
+            } else {
+                ui.label(RichText::new(crate::i18n::t(&format!("{bpm:.1} BPM"))).monospace().color(Color32::GRAY));
+            }
             if !sec.is_empty() {
                 ui.label(RichText::new(sec).strong());
             }
@@ -299,7 +306,13 @@ impl App {
                     self.project.view.stage_frac = keep.1;
                 }
             });
-            ui.checkbox(&mut self.tl.snap, ts("Aggancia ai battiti"));
+            let free = self.cur_song().and_then(|s| s.analysis.as_ref()).map(|a| a.free_time).unwrap_or(false);
+            if free {
+                let tip = ts("Brano a tempo libero (scheda Brani e analisi): niente griglia delle battute né aggancio");
+                ui.add_enabled(false, egui::Checkbox::new(&mut false, ts("Aggancia ai battiti"))).on_disabled_hover_text(tip);
+            } else {
+                ui.checkbox(&mut self.tl.snap, ts("Aggancia ai battiti"));
+            }
             ui.checkbox(&mut self.tl.follow, ts("Segui"));
             ui.separator();
             let txt = if self.tl.hit_mode { RichText::new(ts("✚ Modifica colpi: ATTIVA")).strong().color(Color32::from_rgb(255, 200, 90)) } else { RichText::new(ts("✚ Modifica colpi")) };
@@ -667,7 +680,8 @@ impl App {
         self.tl.start = start;
         if let Some((p, t)) = hover_tip {
             if p.y < y_hit + h_hit {
-                resp.on_hover_text_at_pointer(crate::i18n::t(&format!("{}  ·  battuta {}", fmt_time(t), ana.bar_beat(t))));
+                let tip = if ana.free_time { fmt_time(t) } else { crate::i18n::t(&format!("{}  ·  battuta {}", fmt_time(t), ana.bar_beat(t))) };
+                resp.on_hover_text_at_pointer(tip);
             }
         }
         self.apply_acts(acts, &ana);
@@ -839,13 +853,17 @@ impl App {
                 ui.add(egui::Slider::new(&mut sec.intensity, 0.0..=1.0).show_value(false));
                 ui.label(intensity_label(sec.intensity));
             });
-            ui.label(crate::i18n::t(&format!(
-                "Da {} (battuta {}) a {} — {:.0} battute",
-                fmt_time(sec.start),
-                ana.bar_beat(sec.start),
-                fmt_time(sec.end),
-                ((sec.end - sec.start) / ana.bar_len().max(0.1)).round()
-            )));
+            if ana.free_time {
+                ui.label(crate::i18n::t(&format!("Da {} a {}", fmt_time(sec.start), fmt_time(sec.end))));
+            } else {
+                ui.label(crate::i18n::t(&format!(
+                    "Da {} (battuta {}) a {} — {:.0} battute",
+                    fmt_time(sec.start),
+                    ana.bar_beat(sec.start),
+                    fmt_time(sec.end),
+                    ((sec.end - sec.start) / ana.bar_len().max(0.1)).round()
+                )));
+            }
             ui.add_space(6.0);
             if ui.button(ts("▶ Ascolta da qui")).clicked() {
                 jump = Some(sec.start);
@@ -950,7 +968,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(ts("Inizio (s)"));
                 ui.add(egui::DragValue::new(&mut c.time).speed(0.01).range(0.0..=10000.0));
-                ui.label(crate::i18n::t(&format!("battuta {}", ana.bar_beat(c.time))));
+                if !ana.free_time {
+                    ui.label(crate::i18n::t(&format!("battuta {}", ana.bar_beat(c.time))));
+                }
             });
             ui.horizontal(|ui| {
                 ui.label(ts("Dissolvenza (s)"));

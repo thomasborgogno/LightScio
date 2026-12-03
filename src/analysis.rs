@@ -931,6 +931,7 @@ pub fn analyze(feats: &[Feat], duration: f64, bpb: u32) -> AnalysisOut {
             mean_intensity: mean_i,
             used_click,
             downbeats: vec![],
+            free_time: false,
         },
         sections,
         track_envs,

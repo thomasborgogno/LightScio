@@ -1492,7 +1492,9 @@ pub fn apply_analysis(s: &mut Song, a: AnalysisOut) {
     for (t, env) in s.tracks.iter_mut().zip(a.track_envs) {
         t.env = env;
     }
-    s.analysis = Some(a.analysis);
+    // a new analysis keeps the "free tempo" choice of the song
+    let free_time = s.analysis.as_ref().map(|x| x.free_time).unwrap_or(false);
+    s.analysis = Some(Analysis { free_time, ..a.analysis });
     s.sections = a.sections;
     s.sort();
 }

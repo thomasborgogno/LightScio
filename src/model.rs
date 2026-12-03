@@ -689,6 +689,10 @@ pub struct Analysis {
     /// so the bar just before it can be shorter (e.g. a 2/4 bar).
     #[serde(default)]
     pub downbeats: Vec<f64>,
+    /// The tempo changes during the song: no click, no bar grid, no snapping
+    /// (bpm is only an average, for the speed of the effects).
+    #[serde(default)]
+    pub free_time: bool,
 }
 
 impl Analysis {
@@ -732,6 +736,9 @@ impl Analysis {
     }
     /// Snap to the nearest 1/div of a beat (respecting the extra downbeats).
     pub fn snap(&self, t: f64, div: f64) -> f64 {
+        if self.free_time {
+            return t.max(0.0);
+        }
         let a = self.anchors();
         let k = Self::seg(&a, t);
         let spb = self.spb();
@@ -780,6 +787,9 @@ impl Analysis {
     }
     /// Nearest bar start.
     pub fn snap_bar(&self, t: f64) -> f64 {
+        if self.free_time {
+            return t;
+        }
         let s = self.bar_starts();
         s.iter().copied().min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).unwrap_or(t)
     }

@@ -372,7 +372,7 @@ pub fn claude_prompt(song: &Song, project: &Project, catalog: &[FixtureDef]) -> 
     }
     let keys: Vec<String> = groups.iter().filter_map(|g| g.get("key").and_then(|k| k.as_str()).map(|k| k.to_string())).collect();
     let info = json!({
-        "song": song.name, "bpm": a.bpm, "beats_per_bar": a.beats_per_bar, "first_downbeat_s": a.offset,
+        "song": song.name, "bpm": a.bpm, "beats_per_bar": a.beats_per_bar, "first_downbeat_s": a.offset, "tempo_changes": a.free_time,
         "duration_s": a.duration, "character": a.character, "sections": sections,
         "accents_s": a.accents.iter().map(|(t, s)| json!([((t*1000.0).round()/1000.0), ((s*100.0).round()/100.0)])).collect::<Vec<_>>(),
         "stops_s": a.stops.iter().map(|(t, d)| json!({"start": (t*1000.0).round()/1000.0, "duration": (d*1000.0).round()/1000.0})).collect::<Vec<_>>(),
@@ -388,7 +388,7 @@ ANALYSIS AND RIG (JSON):
 Reply with ONLY one JSON object (no prose, no code fences) with this exact shape:
 {{"cues":[{{"time":0.0,"name":"Intro","fade":1.0,"looks":{{"GROUP":LOOK}}}}],"hits":[{{"time":12.34,"kind":"Blinder","duration":0.2}}]}}
 
-- "time" in seconds from the song start; place cues on beats (beat length = 60/bpm s, first downbeat at first_downbeat_s).
+- "time" in seconds from the song start; place cues on beats (beat length = 60/bpm s, first downbeat at first_downbeat_s). If "tempo_changes" is true the tempo is not steady: bpm is only an average and there is no beat grid, so place cues at the section starts, accents and stops instead (and change looks inside long sections at musically sensible times).
 - Use at least one cue per section and change looks every 8 bars inside long sections; between 10 and 60 cues.
 - "name": short {lang} name (e.g. {ex}).
 - "fade": seconds of crossfade into the cue (0.05 for punchy changes, 1-3 for calm ones).

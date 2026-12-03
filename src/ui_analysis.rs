@@ -27,10 +27,14 @@ enum EAct {
 impl App {
     fn sync_metronome(&mut self) {
         let Some(a) = self.cur_song().and_then(|s| s.analysis.as_ref()) else { return };
-        let key = format!("{}|{}|{}|{:?}|{}", self.song, a.bpm, a.offset, a.downbeats, a.beats_per_bar);
+        let key = format!("{}|{}|{}|{:?}|{}|{}", self.song, a.bpm, a.offset, a.downbeats, a.beats_per_bar, a.free_time);
         if key != self.metro_key {
-            let beats = Arc::new(a.beat_times());
-            self.player.set_metronome(Some(beats));
+            // free tempo: no grid, so no click
+            let beats = (!a.free_time).then(|| Arc::new(a.beat_times()));
+            if beats.is_none() {
+                self.player.set_metronome_on(false);
+            }
+            self.player.set_metronome(beats);
             self.metro_key = key;
         }
     }
@@ -63,23 +67,39 @@ impl App {
                 self.do_undo();
                 self.ed.sel = None;
             }
-            let bb = self.cur_song().and_then(|s| s.analysis.as_ref()).map(|a| a.bar_beat(t_now)).unwrap_or_default();
+            let free = self.cur_song().and_then(|s| s.analysis.as_ref()).map(|a| a.free_time).unwrap_or(false);
             ui.label(RichText::new(fmt_time(t_now)).monospace().size(18.0).color(Color32::from_rgb(255, 210, 90)));
-            ui.label(RichText::new(crate::i18n::t(&format!("battuta {bb}"))).monospace());
+            if !free {
+                let bb = self.cur_song().and_then(|s| s.analysis.as_ref()).map(|a| a.bar_beat(t_now)).unwrap_or_default();
+                ui.label(RichText::new(crate::i18n::t(&format!("battuta {bb}"))).monospace());
+            }
             let mut metro = self.player.metronome_on();
-            if ui.toggle_value(&mut metro, ts("🥁 Click")).on_hover_text(ts("Aggiunge un click sui battiti all'ascolto: serve a verificare la griglia")).changed() {
+            let tip = if free { ts("Brano a tempo libero: niente click") } else { ts("Aggiunge un click sui battiti all'ascolto: serve a verificare la griglia") };
+            if ui.add_enabled(!free, egui::Button::selectable(metro, ts("🥁 Click"))).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                metro = !metro;
                 self.player.set_metronome_on(metro);
             }
             ui.separator();
             let si = self.song;
             if let Some(a) = self.project.songs.get_mut(si).and_then(|s| s.analysis.as_mut()) {
-                ui.label(ts("Tempo"));
-                ui.add(egui::DragValue::new(&mut a.bpm).range(30.0..=300.0).speed(0.02).suffix(ts(" BPM")));
-                ui.label(ts("Primo battere"));
-                ui.add(egui::DragValue::new(&mut a.offset).range(0.0..=60.0).speed(0.002).suffix(ts(" s")))
-                    .on_hover_text(ts("Puoi anche trascinare la bandierina gialla sul righello"));
-                ui.label(ts("Battiti/battuta"));
-                ui.add(egui::DragValue::new(&mut a.beats_per_bar).range(1..=12));
+                ui.checkbox(&mut a.free_time, ts("⌛ Tempo libero"))
+                    .on_hover_text(ts("Il tempo cambia durante il brano: niente click, niente griglia delle battute e niente aggancio ai battiti. Scene e colpi si mettono dove vuoi (righello in secondi)."));
+                if a.free_time {
+                    ui.label(ts("Tempo medio"));
+                    ui.add(egui::DragValue::new(&mut a.bpm).range(30.0..=300.0).speed(0.02).suffix(ts(" BPM")))
+                        .on_hover_text(ts("Serve solo per la velocità degli effetti e dei movimenti"));
+                } else {
+                    ui.label(ts("Tempo"));
+                    ui.add(egui::DragValue::new(&mut a.bpm).range(30.0..=300.0).speed(0.02).suffix(ts(" BPM")));
+                    ui.label(ts("Primo battere"));
+                    ui.add(egui::DragValue::new(&mut a.offset).range(0.0..=60.0).speed(0.002).suffix(ts(" s")))
+                        .on_hover_text(ts("Puoi anche trascinare la bandierina gialla sul righello"));
+                    ui.label(ts("Battiti/battuta"));
+                    ui.add(egui::DragValue::new(&mut a.beats_per_bar).range(1..=12));
+                }
+            }
+            if free {
+                return;
             }
             ui.separator();
             add_db = ui.button(ts("＋ Nuovo battere qui")).on_hover_text(ts("Fa ripartire le battute dal punto di ascolto (per battute più corte). Anche doppio clic sul righello.")).clicked();
@@ -160,7 +180,11 @@ impl App {
                 }
                 None => {
                     ui.label(
-                        RichText::new(ts("Clicca una parte per modificarla · trascina i bordi delle parti (si agganciano alle battute) · doppio clic su una parte: dividila · trascina la bandierina gialla per spostare il primo battere · doppio clic sul righello: nuovo battere · tasto destro su un battere aggiunto: toglilo"))
+                        RichText::new(if a.free_time {
+                            ts("Clicca una parte per modificarla · trascina i bordi delle parti · doppio clic su una parte: dividila")
+                        } else {
+                            ts("Clicca una parte per modificarla · trascina i bordi delle parti (si agganciano alle battute) · doppio clic su una parte: dividila · trascina la bandierina gialla per spostare il primo battere · doppio clic sul righello: nuovo battere · tasto destro su un battere aggiunto: toglilo")
+                        })
                             .size(11.0)
                             .color(Color32::GRAY),
                     );
@@ -247,7 +271,7 @@ impl App {
             painter.text(pos2(rect.left() + 6.0, y + h / 2.0), egui::Align2::LEFT_CENTER, t, egui::FontId::proportional((h * 0.5).clamp(9.5, 13.0)), c);
         };
         let gray = Color32::from_rgb(150, 150, 165);
-        lab(y_r, h_ruler, ts("Battute"), gray);
+        lab(y_r, h_ruler, if ana.free_time { "mm:ss" } else { ts("Battute") }, gray);
         lab(y_sec, h_sec, ts("Parti"), gray);
         if h_en > 0.0 {
             lab(y_en, h_en, ts("Energia"), gray);
@@ -274,6 +298,7 @@ impl App {
         // anchors (first downbeat + extra downbeats)
         let anchors: Vec<(Option<usize>, f64)> = std::iter::once((None, ana.offset))
             .chain(ana.downbeats.iter().enumerate().map(|(i, &t)| (Some(i), t)))
+            .filter(|_| !ana.free_time)
             .collect();
         for (id, t) in &anchors {
             let x = tx(*t);
@@ -403,7 +428,9 @@ impl App {
             }
             if resp.double_clicked() && p.x >= x0 {
                 if p.y < y_sec {
-                    acts.push(EAct::AddDownbeat(ana.snap(t, 1.0)));
+                    if !ana.free_time {
+                        acts.push(EAct::AddDownbeat(ana.snap(t, 1.0)));
+                    }
                 } else if p.y < y_en && near_boundary(p).is_none() {
                     acts.push(EAct::Split(t));
                 }
@@ -426,7 +453,8 @@ impl App {
         if let Some(p) = resp.hover_pos() {
             if p.x >= x0 {
                 let t = xt(p.x);
-                resp.clone().on_hover_text_at_pointer(crate::i18n::t(&format!("{}  ·  battuta {}", fmt_time(t), ana.bar_beat(t))));
+                let tip = if ana.free_time { fmt_time(t) } else { crate::i18n::t(&format!("{}  ·  battuta {}", fmt_time(t), ana.bar_beat(t))) };
+                resp.clone().on_hover_text_at_pointer(tip);
             }
         }
         self.ed.start = start;

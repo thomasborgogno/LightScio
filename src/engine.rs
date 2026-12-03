@@ -802,4 +802,16 @@ mod tests {
         assert_eq!((ch[1].ch, ch[2].ch), (7, 6));
         assert_eq!(ch[0].ch as usize, idx(&b, ChannelKind::Blue).unwrap());
     }
+
+    #[test]
+    fn free_tempo_songs_do_not_snap() {
+        let mut a = Analysis { bpm: 120.0, beats_per_bar: 4, duration: 60.0, ..Default::default() };
+        assert_eq!(a.snap(10.23, 1.0), 10.0);
+        a.free_time = true;
+        assert_eq!(a.snap(10.23, 1.0), 10.23);
+        assert_eq!(a.snap_bar(10.23), 10.23);
+        // older files: steady tempo
+        let old: Analysis = serde_json::from_str(r#"{"bpm":120,"offset":0,"beats_per_bar":4,"duration":60,"env":[],"kicks":[],"snares":[],"accents":[],"stops":[],"character":"","mean_intensity":0}"#).unwrap();
+        assert!(!old.free_time);
+    }
 }

@@ -858,3 +858,14 @@ Porta la riproduzione su questa scena per vederla sul palco ||| Move the playhea
 Il valore fissato qui vince su quello che la scena dà al gruppo del faro (i colpi restano sopra) · doppio tap sul fader: valore di riposo · tasto destro o tieni premuto: torna alla scena · ⚡ flash solo di prova ||| The value set here wins over what the scene gives to the light's group (hits stay on top) · double tap on the fader: rest value · right click or hold: back to the scene · ⚡ flash only for testing
 Tieni premuto: flash di prova (non resta nella scena) · doppio tap: fissa al massimo nella scena ||| Hold: test flash (not kept in the scene) · double tap: set to full in the scene
 1 canale fissato a mano ||| 1 channel set by hand
+
+# ---------------- free tempo songs
+⌛ Tempo libero ||| ⌛ Free tempo
+Il tempo cambia durante il brano: niente click, niente griglia delle battute e niente aggancio ai battiti. Scene e colpi si mettono dove vuoi (righello in secondi). ||| The tempo changes during the song: no click, no bar grid and no snapping to beats. Scenes and hits go wherever you want (ruler in seconds).
+Brano a tempo libero: niente click ||| Free-tempo song: no click
+Tempo medio ||| Average tempo
+Serve solo per la velocità degli effetti e dei movimenti ||| Only used for the speed of effects and movements
+Brano a tempo libero (scheda Brani e analisi): niente griglia delle battute né aggancio ||| Free-tempo song (Songs & analysis tab): no bar grid and no snapping
+⌛ tempo libero · ~{} BPM ||| ⌛ free tempo · ~{0} BPM
+Da {} a {} ||| From {0} to {1}
+Clicca una parte per modificarla · trascina i bordi delle parti · doppio clic su una parte: dividila ||| Click a part to edit it · drag the borders of the parts · double click on a part: split it
