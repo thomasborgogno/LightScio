@@ -26,6 +26,7 @@ sys-locale = "0.3"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 resvg = { version = "0.50.0", default-features = false }
+tiny_http = "0.12"
 
 # macOS only: start the screenshot check without stealing focus
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -65,6 +65,8 @@ impl App {
             ui.separator();
             self.ui_autostart(ui);
             ui.separator();
+            self.ui_web_remote(ui);
+            ui.separator();
             ui.label(RichText::new(ts("Cosa capisce l'app")).strong());
             for l in [
                 ts("Program Change N → seleziona il brano N").to_string(),

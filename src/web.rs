@@ -1,0 +1,355 @@
+//! Control web app on the local network, for the rack computer of the live: a page for
+//! phones and tablets with the live status, blackout, master intensity, the MIDI and DMX
+//! connections, the list of the lights with their DMX addresses (to set them on the
+//! fixtures), the orientation of the moving heads and the test without player.
+//! It never edits the show.
+//!
+//! What lives in the shared state of the output (transport, blackout, master, DMX status)
+//! is read and changed here directly, so it works even when the window is not drawing.
+//! The rest (MIDI connection, ports, orientation, saving) is queued for the window, which
+//! also publishes a snapshot of what it knows (`WebState::snapshot`).
+
+use crate::live::{lock, SharedHandle, MAX_CUE_NOTE, NOTE_PLAY_FROM_START, NOTE_STOP};
+use crate::model::{DmxProtocol, PanHome};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_PORT: u16 = 8787;
+const PAGE: &str = include_str!("web/index.html");
+/// Bigger requests are refused (the page only sends small commands).
+const MAX_BODY: u64 = 16 * 1024;
+
+/// How the result of an orientation search is kept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SaveMode {
+    /// Into the open project file.
+    Project,
+    /// Into a new file next to it (the open project then is the new file).
+    New,
+    /// Not saved: valid until the program is closed.
+    None,
+}
+
+/// Commands carried out by the window: they need the MIDI connection or change the project.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WebCmd {
+    MidiConnect(String),
+    MidiDisconnect,
+    MidiChannel(u8),
+    RefreshPorts,
+    DmxConnect { port: String, protocol: DmxProtocol },
+    DmxDisconnect,
+    CalibStart(Vec<u32>),
+    CalibAnswer(PanHome),
+    CalibCancel,
+    Save { mode: SaveMode, name: String },
+}
+
+#[derive(Default)]
+pub struct WebState {
+    /// What the window knows (MIDI, ports, lights, orientation…), refreshed a few times a second.
+    pub snapshot: Value,
+    /// Commands waiting for the window.
+    pub cmds: Vec<WebCmd>,
+    /// Devices seen recently: address → last request.
+    pub clients: HashMap<std::net::IpAddr, Instant>,
+}
+
+impl WebState {
+    /// Phones / tablets that asked something in the last seconds.
+    pub fn clients_now(&self) -> usize {
+        self.clients.values().filter(|t| t.elapsed() < Duration::from_secs(6)).count()
+    }
+}
+
+pub type WebHandle = Arc<Mutex<WebState>>;
+
+pub fn web_lock(web: &WebHandle) -> std::sync::MutexGuard<'_, WebState> {
+    web.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The running server; stopped when dropped.
+pub struct WebServer {
+    server: Option<Arc<tiny_http::Server>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    pub port: u16,
+}
+
+impl WebServer {
+    /// Listen on every network interface on `port` (0 = any free port, for the tests).
+    pub fn start(port: u16, shared: SharedHandle, web: WebHandle, ctx: egui::Context) -> Result<WebServer, String> {
+        let server = Arc::new(tiny_http::Server::http(("0.0.0.0", port)).map_err(|e| e.to_string())?);
+        let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
+        let s = server.clone();
+        let thread = std::thread::Builder::new()
+            .name("web".into())
+            .spawn(move || {
+                for req in s.incoming_requests() {
+                    handle(req, &shared, &web, &ctx);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(WebServer { server: Some(server), thread: Some(thread), port })
+    }
+}
+
+impl Drop for WebServer {
+    fn drop(&mut self) {
+        if let Some(s) = self.server.take() {
+            s.unblock();
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+            drop(s);
+            // tiny_http wakes its listening thread by connecting to 0.0.0.0, which Windows
+            // refuses: wake it on the loopback, so that it closes the port
+            let _ = std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, self.port).into(), Duration::from_millis(300));
+        }
+    }
+}
+
+/// The address of this computer on the local network (the interface of the default route):
+/// what to type on the phone. Nothing is sent.
+pub fn local_ip() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("10.255.255.255:1").ok()?;
+    s.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+}
+
+fn header(k: &str, v: &str) -> tiny_http::Header {
+    tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("valid header")
+}
+
+fn respond(req: tiny_http::Request, code: u16, kind: &str, body: String) {
+    let resp = tiny_http::Response::from_string(body)
+        .with_status_code(code)
+        .with_header(header("Content-Type", kind))
+        .with_header(header("Cache-Control", "no-store"));
+    let _ = req.respond(resp);
+}
+
+fn handle(mut req: tiny_http::Request, shared: &SharedHandle, web: &WebHandle, ctx: &egui::Context) {
+    if let Some(a) = req.remote_addr() {
+        web_lock(web).clients.insert(a.ip(), Instant::now());
+    }
+    let url = req.url().split('?').next().unwrap_or("").to_string();
+    match (req.method(), url.as_str()) {
+        (tiny_http::Method::Get, "/" | "/index.html") => respond(req, 200, "text/html; charset=utf-8", PAGE.to_string()),
+        (tiny_http::Method::Get, "/api/state") => {
+            let body = state(shared, web).to_string();
+            respond(req, 200, "application/json", body)
+        }
+        (tiny_http::Method::Post, "/api/cmd") => {
+            if req.body_length().unwrap_or(0) as u64 > MAX_BODY {
+                return respond(req, 413, "application/json", json!({"error": "too big"}).to_string());
+            }
+            let mut body = String::new();
+            use std::io::Read;
+            let read = req.as_reader().take(MAX_BODY).read_to_string(&mut body);
+            let result = read.map_err(|e| e.to_string()).and_then(|_| serde_json::from_str::<Value>(&body).map_err(|e| e.to_string())).and_then(|v| command(&v, shared, web));
+            ctx.request_repaint();
+            match result {
+                Ok(()) => respond(req, 200, "application/json", json!({"ok": true}).to_string()),
+                Err(e) => respond(req, 400, "application/json", json!({"error": e}).to_string()),
+            }
+        }
+        _ => respond(req, 404, "text/plain", "not found".into()),
+    }
+}
+
+/// What the page shows: the snapshot of the window plus the live part read now.
+pub fn state(shared: &SharedHandle, web: &WebHandle) -> Value {
+    let mut v = web_lock(web).snapshot.clone();
+    if !v.is_object() {
+        v = json!({});
+    }
+    let s = lock(shared);
+    let tr = &s.transport;
+    let pos = tr.pos();
+    let song = s.project.songs.get(tr.song);
+    let (scene, section) = match song {
+        Some(song) => {
+            let ci = song.cues.partition_point(|c| c.time <= pos);
+            let scene = if ci > 0 { Some(json!({"n": ci - 1, "name": song.cues[ci - 1].name})) } else { None };
+            (scene, song.section_at(pos).map(|i| song.sections[i].label.clone()))
+        }
+        None => (None, None),
+    };
+    v["live"] = json!({
+        "playing": tr.playing,
+        "song": tr.song,
+        "song_name": song.map(|x| x.name.clone()),
+        "pos": pos,
+        "scene": scene,
+        "section": section,
+        "by_midi": tr.by_midi,
+        "midi_age": s.last_midi.map(|t| t.elapsed().as_secs_f32()),
+        "blackout": s.blackout,
+        "master": s.master,
+        "dmx_on": s.dmx.port.is_some(),
+        "dmx_ok": s.dmx_status.starts_with("Collegato"),
+        "dmx_status": crate::i18n::t(&s.dmx_status),
+        "dmx_port": s.dmx.port,
+    });
+    v
+}
+
+fn get_u32(v: &Value, k: &str) -> Result<u32, String> {
+    v.get(k).and_then(|x| x.as_u64()).map(|x| x as u32).ok_or_else(|| format!("{k} missing"))
+}
+
+fn get_str(v: &Value, k: &str) -> Result<String, String> {
+    v.get(k).and_then(|x| x.as_str()).map(str::to_string).ok_or_else(|| format!("{k} missing"))
+}
+
+/// A command for the window, from the JSON the page sends.
+pub fn parse_cmd(v: &Value) -> Result<WebCmd, String> {
+    let c = get_str(v, "cmd")?;
+    Ok(match c.as_str() {
+        "midi_connect" => WebCmd::MidiConnect(get_str(v, "port")?),
+        "midi_disconnect" => WebCmd::MidiDisconnect,
+        "midi_channel" => WebCmd::MidiChannel(get_u32(v, "channel")?.min(16) as u8),
+        "refresh_ports" => WebCmd::RefreshPorts,
+        "dmx_connect" => WebCmd::DmxConnect {
+            port: get_str(v, "port")?,
+            protocol: serde_json::from_value(v.get("protocol").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?,
+        },
+        "dmx_disconnect" => WebCmd::DmxDisconnect,
+        "calib_start" => WebCmd::CalibStart(v.get("ids").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect()).unwrap_or_default()),
+        "calib_answer" => WebCmd::CalibAnswer(serde_json::from_value(v.get("dir").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?),
+        "calib_cancel" => WebCmd::CalibCancel,
+        "save" => WebCmd::Save {
+            mode: match get_str(v, "mode")?.as_str() {
+                "project" => SaveMode::Project,
+                "new" => SaveMode::New,
+                "none" => SaveMode::None,
+                m => return Err(format!("save mode {m}")),
+            },
+            name: v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        },
+        other => return Err(format!("unknown command {other}")),
+    })
+}
+
+/// Carry out a command of the page: the live ones here, the others queued for the window.
+fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), String> {
+    let c = get_str(v, "cmd")?;
+    let now = Instant::now();
+    match c.as_str() {
+        "blackout" => lock(shared).blackout = v.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
+        "master" => {
+            let m = v.get("value").and_then(|x| x.as_f64()).ok_or("value missing")?.clamp(0.0, 1.0) as f32;
+            let mut s = lock(shared);
+            s.master = m;
+            // picked up by the window into the project, like the CC7 of a pedal
+            s.pending_master = Some(m);
+        }
+        "identify" => {
+            let id = get_u32(v, "id")?;
+            lock(shared).identify = Some((vec![id], now));
+        }
+        // test without player: the same MIDI messages the player would send
+        "test_song" | "test_start" | "test_scene" | "test_stop" => {
+            let mut s = lock(shared);
+            let ch = s.project.settings.midi_channel.clamp(1, 16) - 1;
+            if c == "test_stop" {
+                s.handle_midi(&[0x90 | ch, NOTE_STOP, 100], now);
+                return Ok(());
+            }
+            let si = get_u32(v, "song")? as usize;
+            let prog = s.project.songs.get(si).map(|x| x.program).ok_or("song missing")?;
+            s.handle_midi(&[0xC0 | ch, prog], now);
+            match c.as_str() {
+                "test_start" => s.handle_midi(&[0x90 | ch, NOTE_PLAY_FROM_START, 100], now),
+                "test_scene" => {
+                    let n = get_u32(v, "scene")?;
+                    if n > MAX_CUE_NOTE as u32 {
+                        return Err("scene out of range".into());
+                    }
+                    s.handle_midi(&[0x90 | ch, n as u8, 100], now);
+                }
+                _ => {}
+            }
+        }
+        _ => {
+            let cmd = parse_cmd(v)?;
+            web_lock(web).cmds.push(cmd);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::*;
+    use std::io::{Read, Write};
+
+    fn http(port: u16, req: &str) -> String {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    }
+
+    fn post(port: u16, body: &str) -> String {
+        http(port, &format!("POST /api/cmd HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
+    }
+
+    #[test]
+    fn the_page_shows_the_live_and_sends_commands() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let mut song = Song::new("Brano", 3);
+        song.cues.push(Cue::blank(0.0, "Intro"));
+        song.cues.push(Cue::blank(10.0, "Ritornello"));
+        p.songs.push(song);
+        p.settings.midi_channel = 16;
+        let shared = crate::live::Shared::new(p);
+        let web: WebHandle = Default::default();
+        web_lock(&web).snapshot = json!({"project": "Prova"});
+        let server = WebServer::start(0, shared.clone(), web.clone(), egui::Context::default()).unwrap();
+        let port = server.port;
+        // the page
+        let page = http(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("<html"), "{}", &page[..page.len().min(200)]);
+        // live commands act on the output at once
+        assert!(post(port, r#"{"cmd":"blackout","on":true}"#).contains("200 OK"));
+        assert!(lock(&shared).blackout);
+        post(port, r#"{"cmd":"master","value":0.5}"#);
+        assert_eq!(lock(&shared).master, 0.5);
+        assert_eq!(lock(&shared).pending_master, Some(0.5));
+        // test without player: scene 1 of the song = the time of that scene, playing
+        post(port, r#"{"cmd":"test_scene","song":0,"scene":1}"#);
+        {
+            let s = lock(&shared);
+            assert!(s.transport.playing && (s.transport.pos() - 10.0).abs() < 0.5, "pos {}", s.transport.pos());
+        }
+        // the state: the snapshot of the window plus the live part
+        let st = http(port, "GET /api/state HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        let body = st.split("\r\n\r\n").nth(1).unwrap();
+        let v: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(v["project"], "Prova");
+        assert_eq!(v["live"]["scene"]["name"], "Ritornello");
+        assert_eq!(v["live"]["blackout"], false, "a scene note ends the blackout");
+        // window commands are queued
+        post(port, r#"{"cmd":"calib_answer","dir":"Right"}"#);
+        post(port, r#"{"cmd":"save","mode":"new","name":"Tour"}"#);
+        assert_eq!(web_lock(&web).cmds, vec![WebCmd::CalibAnswer(PanHome::Right), WebCmd::Save { mode: SaveMode::New, name: "Tour".into() }]);
+        // nonsense is refused
+        assert!(post(port, r#"{"cmd":"format_disk"}"#).starts_with("HTTP/1.1 400"));
+        assert!(post(port, "not json").starts_with("HTTP/1.1 400"));
+        assert_eq!(web_lock(&web).clients_now(), 1);
+        drop(server);
+        // the port is free again soon (the server can be switched on again)
+        let free = (0..40).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+        });
+        assert!(free, "stopped");
+    }
+}

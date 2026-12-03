@@ -56,6 +56,10 @@ pub struct Settings {
     pub auto_live: bool,
     /// If the remembered MIDI port is missing, use the first available one.
     pub any_midi_port: bool,
+    /// The control web app on the local network is on (it starts whenever the project is open).
+    pub web_remote: bool,
+    /// TCP port of the control web app.
+    pub web_port: u16,
 }
 
 impl Default for Settings {
@@ -71,6 +75,8 @@ impl Default for Settings {
             dmx_port: String::new(),
             auto_live: false,
             any_midi_port: true,
+            web_remote: false,
+            web_port: crate::web::DEFAULT_PORT,
         }
     }
 }

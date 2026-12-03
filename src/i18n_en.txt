@@ -911,4 +911,25 @@ Le teste selezionate si accendono e si muovono (anche sull'uscita DMX): tu dici 
 Orientamento 1/2 — le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico? ||| Orientation 1/2 — the heads are at the centre of their pan, tilted and lit. Where do they point, seen from the audience?
 Orientamento 2/2 — ora il pan ha girato di un quarto. Dove puntano adesso? ||| Orientation 2/2 — the pan has now turned by a quarter. Where do they point now?
 Dovrebbero aver girato di un quarto, a destra o a sinistra di prima. Riprova, o controlla l'estensione del pan del modello. ||| They should have turned by a quarter, to the right or to the left of before. Try again, or check the pan range of the model.
-Orientamento delle teste salvato: lo show ora punta dove deve ||| Orientation of the heads saved: the show now points where it should
+Orientamento delle teste trovato: lo show ora punta dove deve. Salva il progetto per ricordarlo. ||| Orientation of the heads found: the show now points where it should. Save the project to keep it.
+Orientamento in corso dal telefono… ||| Orientation in progress from the phone…
+Scrivi un nome per il nuovo progetto ||| Write a name for the new project
+Non so in che cartella salvare ||| I don't know which folder to save in
+Esiste già un file «{}»: scegli un altro nome ||| A file "{0}" already exists: choose another name
+Impossibile avviare la web app sulla porta {}: {} ||| Cannot start the web app on port {0}: {1}
+Nessuna testa mobile scelta ||| No moving head chosen
+Orientamento delle teste trovato dal telefono ||| Orientation of the heads found from the phone
+Non salvato: l'orientamento vale finché LightSciò resta aperto ||| Not saved: the orientation is valid while LightSciò stays open
+Il progetto non è ancora un file: usa «Salva come nuovo progetto» ||| The project is not a file yet: use "Save as a new project"
+Salvato in «{}» ||| Saved in "{0}"
+ · All'accensione si aprirà ancora «{}» |||  · At start-up the computer will still open "{0}"
+{} orientamento ||| {0} orientation
+Controllo da telefono o tablet ||| Control from phone or tablet
+Attiva la web app di controllo in rete locale ||| Turn on the control web app on the local network
+Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, prova senza player. Non modifica lo show. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo). ||| A page for phones and tablets on the same network: status, blackout, master intensity, MIDI and DMX, fixture addresses, moving-head orientation, test without player. It does not edit the show. It comes back on every time this show is opened (save the project to remember it).
+Apri dal browser di un telefono o tablet sulla stessa rete: ||| Open from the browser of a phone or tablet on the same network:
+Copia ||| Copy
+Nessun dispositivo collegato ||| No device connected
+1 dispositivo collegato ||| 1 device connected
+{} dispositivi collegati ||| {0} devices connected
+Su Windows, la prima volta consenti l'accesso alle reti private quando il firewall lo chiede. Chiunque sia sulla stessa rete può aprire la pagina. ||| On Windows, the first time allow access to private networks when the firewall asks. Anyone on the same network can open the page.

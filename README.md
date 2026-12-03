@@ -59,6 +59,19 @@ In the Live tab, under *Avvio automatico*:
 
 For an unattended rack computer, also turn on automatic user login and turn off sleep in the system settings.
 
+### Control from a phone or tablet
+
+So that the rack computer can stay where it is, the Live tab can turn on a small **control web app** on the local network (*Controllo da telefono o tablet*; off by default). It is remembered with the show, so it comes back on every time the show is opened, also when the computer starts with it. The Live tab shows the address to open in the browser of a phone or tablet on the same network (e.g. `http://192.168.1.20:8787`; the port can be changed) and how many devices are connected.
+
+The page is made for phones and adapts to tablets. It never edits the show:
+
+- **Live:** on air / stopped, song, scene, part and time, whether MIDI arrives; a big **blackout** button and the **master intensity**.
+- **Connections:** MIDI input port and channel, DMX interface type and port, with their state (normally already connected by the automatic start).
+- **Lights:** the list of the fixtures by DMX address (start → end, model, mode, number of channels, group, mounting) to set them on the fixtures, with an *Identify* button that lights one fixture alone for a few seconds; and **🧭 Trova orientamento…** for the moving heads, answered from the phone in front of the stage. At the end you choose: save into the open project, save as a new project next to it, or don't save (valid until LightSciò is closed).
+- **More → test without player:** select a song, start from a scene or from the beginning, stop, with the same MIDI messages the player would send.
+
+There is no password: anyone on the same network can open the page. On Windows, allow access to private networks the first time the firewall asks.
+
 ## DMX output
 
 - **Open DMX / FTDI** style USB dongles (the common low-cost ones), using serial break + 250 kbaud.
@@ -143,7 +156,7 @@ To change the app icon, put the new square picture somewhere and run `cargo run 
 
 Command-line options:
 
-- `--screenshot <file.png>` — start, render about 120 frames, save a picture of the window and exit (used for automated checks). It shows the built-in demo show, or the show given as `<file.luci>`; MIDI and DMX are never connected, even when the show starts in Live by itself.
+- `--screenshot <file.png>` — start, render about 120 frames, save a picture of the window and exit (used for automated checks). It shows the built-in demo show, or the show given as `<file.luci>`; MIDI and DMX are never connected, even when the show starts in Live by itself. With `LUCI_WEB=<seconds>` the control web app of the show is on and the window stays open that long (to check the web app).
 - `--dump-demo` — print the analysis of the built-in synthetic demo song.
 - `--test-ofl [folder]` — convert every fixture of the downloaded Open Fixture Library (or of the given `fixtures` folder) and print a summary.
 - `--version` — print the version.

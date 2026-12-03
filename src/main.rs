@@ -20,6 +20,7 @@ mod ofl;
 mod relink;
 mod ui;
 mod update;
+mod web;
 
 use std::path::PathBuf;
 

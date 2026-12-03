@@ -187,6 +187,20 @@ pub struct App {
     pub aim_sent: Option<crate::live::AimPreview>,
     /// Guided search of how the selected moving heads are mounted (rig tab).
     pub calib: Option<Calib>,
+    /// Control web app: what it shares with its server thread, and the server when it runs.
+    pub web: crate::web::WebHandle,
+    pub web_server: Option<crate::web::WebServer>,
+    /// The server could not start (e.g. port taken): the message, and when to try again.
+    pub web_error: Option<(String, Instant)>,
+    pub web_snap_at: Instant,
+    /// An orientation found from the phone waits for "save / save as new / don't save".
+    pub web_save_pending: bool,
+    /// Last message for the phone: (number, text, is an error).
+    pub web_msg: (u64, String, bool),
+    /// Unsaved changes, looked at every few seconds for the phone (it serialises the project).
+    pub web_dirty: (bool, Instant),
+    /// Address to open on the phone.
+    pub web_url: String,
     /// Textures of the gobos of the library, drawn in the stage preview.
     pub gobos: crate::gobo::Gobos,
     /// Fixtures imported by the user (local library, OFL format).
@@ -368,6 +382,14 @@ impl App {
             pos_light: true,
             aim_sent: None,
             calib: None,
+            web: Default::default(),
+            web_server: None,
+            web_error: None,
+            web_snap_at: Instant::now(),
+            web_save_pending: false,
+            web_msg: (0, String::new(), false),
+            web_dirty: (false, Instant::now()),
+            web_url: String::new(),
             gobos: Default::default(),
             local_lib: crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default(),
             local_import: None,
@@ -874,7 +896,11 @@ impl App {
             return;
         };
         ctx.request_repaint();
-        if self.frame >= 120 && !shot.requested {
+        // LUCI_WEB=<seconds>: the control web app is on and the window stays open that long
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let wait = std::env::var("LUCI_WEB").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let waited = START.get_or_init(Instant::now).elapsed() >= Duration::from_secs(wait);
+        if self.frame >= 120 && waited && !shot.requested {
             shot.requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -907,7 +933,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // safety net
-        if self.frame > 1200 {
+        if self.frame > 1200 && waited {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -963,6 +989,7 @@ impl eframe::App for App {
         self.poll_update(ctx);
         self.auto_live_tick();
         self.sync_manual(&manual_before);
+        self.web_tick(ctx);
         self.sync_aim_preview();
         let busy = self.is_playing() || !self.jobs.is_empty() || self.midi.conn.is_some();
         if busy {
@@ -997,4 +1024,8 @@ pub struct Calib {
     pub step: u8,
     /// The answer of step 2 did not make sense.
     pub retry: bool,
+    /// Asked by the control web app: it goes on whatever the window shows.
+    pub from_web: bool,
+    /// How the heads were, put back on cancel: (id, pan centre, inverted pan).
+    pub before: Vec<(u32, crate::model::PanHome, bool)>,
 }

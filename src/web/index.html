@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b11">
+<title>LightSciò</title>
+<style>
+:root {
+  --bg: #0b0b11; --panel: #15151e; --panel2: #1d1d29; --line: #2a2a38;
+  --text: #ececf2; --dim: #9a9aae; --accent: #f0a020; --accent-ink: #1a1206;
+  --ok: #4ed27a; --warn: #f0a63c; --bad: #ff5a5a; --live: #ff4646;
+  --r: 14px; --gap: 12px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+header { position: sticky; top: 0; z-index: 5; background: rgba(11,11,17,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px; display: flex; align-items: center; gap: 10px; }
+header .name { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .name small { display: block; font-weight: 400; color: var(--dim); font-size: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; background: var(--panel2); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+#lost { display: none; background: var(--bad); color: #fff; text-align: center; padding: 8px 16px; font-weight: 600; }
+main { padding: 14px 16px; display: grid; gap: var(--gap); max-width: 1100px; margin: 0 auto; }
+section.tab { display: none; gap: var(--gap); }
+section.tab.on { display: grid; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: grid; gap: 10px; align-content: start; }
+.card h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); font-weight: 700; }
+.muted { color: var(--dim); font-size: 14px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row > .grow { flex: 1; min-width: 0; }
+button, select, input[type=text] { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 14px; }
+select, input[type=text] { width: 100%; }
+button { cursor: pointer; font-weight: 600; }
+button:active { transform: scale(.98); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .45; }
+button.icon { padding: 0; width: 44px; flex: none; }
+label.field { display: grid; gap: 4px; font-size: 13px; color: var(--dim); }
+.state { font-size: 15px; font-weight: 800; letter-spacing: .04em; }
+.state.live { color: var(--live); }
+.song { font-size: 24px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.time { font: 700 26px ui-monospace, "Cascadia Mono", Menlo, monospace; color: #ffd25a; }
+#blackout { min-height: 76px; font-size: 22px; font-weight: 900; letter-spacing: .08em; border-radius: var(--r); background: var(--panel2); }
+#blackout.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
+.big-val { font: 700 20px ui-monospace, Menlo, monospace; min-width: 64px; text-align: right; }
+.light { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.light:first-child { border-top: 0; }
+.addr { font: 800 18px ui-monospace, Menlo, monospace; color: var(--accent); }
+.addr small { display: block; font: 600 12px system-ui, sans-serif; color: var(--dim); }
+.light b { display: block; overflow-wrap: anywhere; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tag { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--dim); }
+nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-template-columns: repeat(4, 1fr); background: #101018; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+nav button { border: 0; border-radius: 0; background: none; min-height: 62px; display: grid; place-items: center; gap: 2px; padding: 6px 2px; color: var(--dim); font-size: 12px; font-weight: 600; }
+nav button span { font-size: 21px; line-height: 1; }
+nav button.on { color: var(--accent); }
+.overlay { position: fixed; inset: 0; z-index: 10; background: rgba(5,5,9,.86); display: none; align-items: end; justify-content: center; padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.overlay.on { display: flex; }
+.sheet { width: 100%; max-width: 560px; max-height: 88vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: grid; gap: 12px; }
+.sheet h3 { margin: 0; font-size: 19px; }
+.compass { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "back back" "left right" "aud aud"; gap: 10px; }
+.compass button { min-height: 64px; font-size: 17px; }
+.stagebox { grid-column: 1 / -1; text-align: center; color: var(--dim); font-size: 12px; letter-spacing: .1em; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.check input { width: 22px; height: 22px; accent-color: var(--accent); }
+.warnbox { background: rgba(240,166,60,.12); color: var(--warn); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 20; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; max-width: 92vw; display: none; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+#toast.err { border-color: var(--bad); color: #ffc4c4; }
+
+/* tablet: navigation on the side, cards in two columns */
+@media (min-width: 760px) {
+  body { padding-bottom: 0; padding-left: 96px; }
+  nav { top: 0; right: auto; width: 96px; grid-template-columns: none; grid-auto-rows: 84px; align-content: start; border-top: 0; border-right: 1px solid var(--line); padding-top: 70px; }
+  main { padding: 20px 24px; }
+  section.tab.on { grid-template-columns: 1fr 1fr; align-items: start; }
+  .wide { grid-column: 1 / -1; }
+  .song { font-size: 30px; }
+  #toast { bottom: 24px; }
+  .overlay { align-items: center; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="name"><span id="project">LightSciò</span><small id="file"></small></div>
+  <span class="chip"><span class="dot" id="midiDot"></span>MIDI</span>
+  <span class="chip"><span class="dot" id="dmxDot"></span>DMX</span>
+</header>
+<div id="lost">⚠ <span data-t>Collegamento con LightSciò perso: riprovo…</span></div>
+
+<main>
+  <!-- LIVE -->
+  <section class="tab on" id="tab-live">
+    <div class="card wide">
+      <div class="state" id="state">■ FERMO</div>
+      <div class="song" id="song">—</div>
+      <div class="row"><div class="grow muted" id="scene"></div><div class="time" id="time">0:00</div></div>
+      <div class="muted" id="midiInfo"></div>
+    </div>
+    <button id="blackout" class="wide">BLACKOUT</button>
+    <div class="card wide">
+      <h2 data-t>Intensità generale</h2>
+      <div class="row"><input class="grow" type="range" id="master" min="0" max="100" step="1"><span class="big-val" id="masterVal">100%</span></div>
+    </div>
+  </section>
+
+  <!-- CONNECTIONS -->
+  <section class="tab" id="tab-conn">
+    <div class="card">
+      <h2 data-t>Ingresso MIDI</h2>
+      <div class="row"><span class="dot" id="midiDot2"></span><span class="grow" id="midiStatus"></span></div>
+      <label class="field"><span data-t>Porta</span>
+        <div class="row"><select class="grow" id="midiPort"></select><button class="icon" data-cmd="refresh_ports" title="⟳">⟳</button></div></label>
+      <label class="field"><span data-t>Canale MIDI</span><select id="midiChannel"></select></label>
+      <div class="row"><button class="primary grow" id="midiGo"></button></div>
+    </div>
+    <div class="card">
+      <h2 data-t>Uscita DMX</h2>
+      <div class="row"><span class="dot" id="dmxDot2"></span><span class="grow" id="dmxStatus"></span></div>
+      <label class="field"><span data-t>Tipo interfaccia</span><select id="dmxProto"></select></label>
+      <label class="field"><span data-t>Porta</span>
+        <div class="row"><select class="grow" id="dmxPort"></select><button class="icon" data-cmd="refresh_ports" title="⟳">⟳</button></div></label>
+      <div class="row"><button class="primary grow" id="dmxGo"></button></div>
+    </div>
+  </section>
+
+  <!-- LIGHTS -->
+  <section class="tab" id="tab-lights">
+    <div class="card wide">
+      <h2 data-t>Indirizzi da impostare sui fari</h2>
+      <input type="text" id="filter" placeholder="Cerca…" data-tp>
+      <div id="lights"></div>
+    </div>
+    <div class="card wide" id="headsCard">
+      <h2 data-t>Orientamento teste mobili</h2>
+      <div class="muted" data-t>Se lo show punta di lato (ad es. teste montate col display verso il pubblico), le teste si accendono in due posizioni e tu dici dove puntano.</div>
+      <button class="primary" id="calibOpen" data-t>🧭 Trova orientamento…</button>
+    </div>
+  </section>
+
+  <!-- MORE -->
+  <section class="tab" id="tab-more">
+    <div class="card wide">
+      <h2 data-t>Prova senza player</h2>
+      <div class="warnbox" data-t>Comanda le luci come farebbe il player delle basi. Non usarlo durante lo show.</div>
+      <label class="field"><span data-t>Brano</span><select id="testSong"></select></label>
+      <label class="field"><span data-t>Scena</span><select id="testScene"></select></label>
+      <div class="row">
+        <button class="grow" id="testFrom" data-t>▶ Parti dalla scena</button>
+        <button class="grow" id="testStart" data-t>⏮ Dall'inizio</button>
+      </div>
+      <div class="row">
+        <button class="grow" id="testSel" data-t>Seleziona il brano</button>
+        <button class="grow danger" id="testStop" data-t>⏹ Stop</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button class="on" data-tab="live"><span>●</span><b data-t>Live</b></button>
+  <button data-tab="conn"><span>⇄</span><b data-t>Collegamenti</b></button>
+  <button data-tab="lights"><span>💡</span><b data-t>Fari</b></button>
+  <button data-tab="more"><span>⋯</span><b data-t>Altro</b></button>
+</nav>
+
+<!-- choose the heads to orient -->
+<div class="overlay" id="pickSheet"><div class="sheet">
+  <h3 data-t>Quali teste?</h3>
+  <div class="muted" data-t>Scegli teste montate allo stesso modo: si accendono e si muovono anche sul palco.</div>
+  <div id="pickList"></div>
+  <div class="row"><button class="grow" id="pickCancel" data-t>Annulla</button><button class="grow primary" id="pickGo" data-t>Avvia</button></div>
+</div></div>
+
+<!-- orientation steps -->
+<div class="overlay" id="calibSheet"><div class="sheet">
+  <h3 id="calibTitle"></h3>
+  <div class="muted" id="calibText"></div>
+  <div class="warnbox" id="calibRetry" data-t>Dovrebbero aver girato di un quarto, a destra o a sinistra di prima. Riprova, o controlla l'estensione del pan del modello.</div>
+  <div class="stagebox" data-t>▲ FONDALE ▲</div>
+  <div class="compass">
+    <button style="grid-area:back" data-dir="Back" data-t>verso il fondale</button>
+    <button style="grid-area:left" data-dir="Left" data-t>verso sinistra</button>
+    <button style="grid-area:right" data-dir="Right" data-t>verso destra</button>
+    <button style="grid-area:aud" data-dir="Audience" data-t>verso il pubblico</button>
+  </div>
+  <div class="stagebox" data-t>▼ PUBBLICO (tu) ▼</div>
+  <button id="calibCancel" data-t>Annulla</button>
+</div></div>
+
+<!-- keep the result -->
+<div class="overlay" id="saveSheet"><div class="sheet">
+  <h3 data-t>Orientamento trovato</h3>
+  <div class="muted" data-t>Lo show punta già nella direzione giusta. Come vuoi tenerlo?</div>
+  <button class="primary" id="saveProject"></button>
+  <label class="field"><span data-t>Nome del nuovo progetto</span><input type="text" id="newName"></label>
+  <button id="saveNew" data-t>Salva come nuovo progetto</button>
+  <button id="saveNone" data-t>Non salvare (vale finché LightSciò resta aperto)</button>
+</div></div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+const EN = {
+  "Collegamento con LightSciò perso: riprovo…": "Connection to LightSciò lost: retrying…",
+  "Intensità generale": "Master intensity", "Ingresso MIDI": "MIDI input", "Uscita DMX": "DMX output", "Porta": "Port",
+  "Canale MIDI": "MIDI channel", "Tipo interfaccia": "Interface type", "Indirizzi da impostare sui fari": "Addresses to set on the fixtures",
+  "Orientamento teste mobili": "Moving-head orientation",
+  "Se lo show punta di lato (ad es. teste montate col display verso il pubblico), le teste si accendono in due posizioni e tu dici dove puntano.": "If the show points sideways (e.g. heads mounted with the display towards the audience), the heads light up in two positions and you say where they point.",
+  "🧭 Trova orientamento…": "🧭 Find orientation…", "Prova senza player": "Test without player",
+  "Comanda le luci come farebbe il player delle basi. Non usarlo durante lo show.": "Drives the lights like the backing-track player would. Do not use it during the show.",
+  "Brano": "Song", "Scena": "Scene", "▶ Parti dalla scena": "▶ Start from the scene", "⏮ Dall'inizio": "⏮ From the start",
+  "Seleziona il brano": "Select the song", "⏹ Stop": "⏹ Stop", "Live": "Live", "Collegamenti": "Connections", "Fari": "Lights", "Altro": "More",
+  "Quali teste?": "Which heads?", "Scegli teste montate allo stesso modo: si accendono e si muovono anche sul palco.": "Pick heads mounted the same way: they light up and move on stage too.",
+  "Annulla": "Cancel", "Avvia": "Start", "▼ PUBBLICO (tu) ▼": "▼ AUDIENCE (you) ▼",
+  "▲ FONDALE ▲": "▲ BACK ▲", "modo {}": "mode {}", "verso il fondale": "towards the back", "verso sinistra": "to the left", "verso destra": "to the right", "verso il pubblico": "towards the audience",
+  "Dovrebbero aver girato di un quarto, a destra o a sinistra di prima. Riprova, o controlla l'estensione del pan del modello.": "They should have turned by a quarter, to the right or to the left of before. Try again, or check the pan range of the model.",
+  "Orientamento trovato": "Orientation found", "Lo show punta già nella direzione giusta. Come vuoi tenerlo?": "The show already points the right way. How do you want to keep it?",
+  "Nome del nuovo progetto": "Name of the new project", "Salva come nuovo progetto": "Save as a new project",
+  "Non salvare (vale finché LightSciò resta aperto)": "Don't save (valid while LightSciò stays open)", "Cerca…": "Search…",
+  "● IN ONDA": "● ON AIR", "■ FERMO": "■ STOPPED", "Comandato dal MIDI esterno": "Driven by the external MIDI",
+  "In attesa di MIDI dal player delle basi": "Waiting for MIDI from the backing-track player", "Ultimo messaggio MIDI {} s fa": "Last MIDI message {} s ago",
+  "prima della prima scena": "before the first scene", "Scena {}": "Scene {}", "In ascolto su {}": "Listening on {}", "Non in ascolto": "Not listening",
+  "▶ Ascolta": "▶ Listen", "Stop": "Stop", "▶ Collega": "▶ Connect", "Scollega": "Disconnect", "nessuna porta": "no port", "tutti": "all",
+  "{} canali": "{} channels", "appeso": "hanging", "a terra": "on the floor", "pan invertito": "inverted pan", "tilt invertito": "inverted tilt",
+  "centro del pan {}": "pan centre {}", "Identifica": "Identify", "Nessun faro": "No lights",
+  "Orientamento 1/2": "Orientation 1/2", "Orientamento 2/2": "Orientation 2/2",
+  "Le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico?": "The heads are at the centre of their pan, tilted and lit. Where do they point, seen from the audience?",
+  "Ora il pan ha girato di un quarto. Dove puntano adesso?": "The pan has now turned by a quarter. Where do they point now?",
+  "Salva nel progetto ({})": "Save into the project ({})", "Salva nel progetto": "Save into the project", "Nessuna testa mobile": "No moving heads",
+  "Lo show è in onda dal MIDI: comandare le luci da qui?": "The show is on air from MIDI: drive the lights from here?",
+  "modifiche non salvate": "unsaved changes", "nessuna": "none", "Gruppo": "Group",
+};
+let lang = "it";
+const T = (s, ...a) => { let r = (lang === "en" && EN[s]) || s; for (const x of a) r = r.replace("{}", x); return r; };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ITA = new Map();
+function translateStatic() {
+  document.querySelectorAll("[data-t]").forEach(el => { if (!ITA.has(el)) ITA.set(el, el.textContent); el.textContent = T(ITA.get(el)); });
+  document.querySelectorAll("[data-tp]").forEach(el => { if (!ITA.has(el)) ITA.set(el, el.placeholder); el.placeholder = T(ITA.get(el)); });
+}
+
+let S = null, lastMsg = null, busy = false, dragging = false;
+async function cmd(body, quiet) {
+  try {
+    const r = await fetch("/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok && !quiet) toast((await r.json()).error || "errore", true);
+  } catch (e) { if (!quiet) toast(String(e), true); }
+  setTimeout(poll, 120);
+}
+let toastTimer;
+function toast(text, err) {
+  const t = $("toast"); t.textContent = text; t.className = err ? "err" : ""; t.style.display = "block";
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 4000);
+}
+const fmt = s => { s = Math.max(0, s || 0); const m = Math.floor(s / 60); return `${m}:${(s % 60).toFixed(1).padStart(4, "0")}`; };
+
+// a <select> rebuilt only when its options change and nobody is using it
+function fill(sel, opts, value) {
+  const key = JSON.stringify(opts);
+  if (sel.dataset.key !== key && document.activeElement !== sel) {
+    sel.innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join("");
+    sel.dataset.key = key;
+  }
+  if (document.activeElement !== sel && value != null && sel.dataset.user !== "1") sel.value = String(value);
+}
+
+function render() {
+  if (!S) return;
+  if (S.lang && S.lang !== lang) { lang = S.lang; document.documentElement.lang = lang; translateStatic(); }
+  const L = S.live || {}, M = S.midi || {}, D = S.dmx || {};
+  $("project").textContent = S.project || "LightSciò";
+  $("file").textContent = (S.file || "") + (S.unsaved ? " · " + T("modifiche non salvate") : "");
+  // status dots
+  const midiCls = M.connected ? "ok" : "bad";
+  const dmxCls = L.dmx_ok ? "ok" : (L.dmx_on ? "warn" : "bad");
+  for (const id of ["midiDot", "midiDot2"]) $(id).className = "dot " + midiCls;
+  for (const id of ["dmxDot", "dmxDot2"]) $(id).className = "dot " + dmxCls;
+  // live
+  $("state").textContent = L.playing ? T("● IN ONDA") : T("■ FERMO");
+  $("state").className = "state" + (L.playing ? " live" : "");
+  $("song").textContent = L.song_name || "—";
+  const sc = L.scene ? T("Scena {}", L.scene.n) + ": " + L.scene.name : T("prima della prima scena");
+  $("scene").textContent = sc + (L.section ? "  ·  " + L.section : "");
+  $("time").textContent = fmt(L.pos);
+  $("midiInfo").textContent = L.by_midi ? T("Comandato dal MIDI esterno")
+    : (L.midi_age != null ? T("Ultimo messaggio MIDI {} s fa", Math.round(L.midi_age)) : T("In attesa di MIDI dal player delle basi"));
+  $("blackout").classList.toggle("on", !!L.blackout);
+  if (!dragging && L.master != null) { $("master").value = Math.round(L.master * 100); $("masterVal").textContent = Math.round(L.master * 100) + "%"; }
+  // MIDI
+  $("midiStatus").textContent = M.connected ? T("In ascolto su {}", M.port) : (M.error || T("Non in ascolto"));
+  fill($("midiPort"), (M.ports || []).map(p => [p, p]), M.connected ? M.port : M.choice);
+  fill($("midiChannel"), [[0, T("tutti")], ...Array.from({ length: 16 }, (_, i) => [i + 1, String(i + 1)])], M.channel);
+  $("midiGo").textContent = M.connected ? T("Stop") : T("▶ Ascolta");
+  $("midiGo").className = M.connected ? "grow" : "primary grow";
+  $("midiGo").disabled = !M.connected && !(M.ports || []).length;
+  // DMX
+  $("dmxStatus").textContent = L.dmx_status || "";
+  fill($("dmxProto"), (D.protocols || []).map(p => [p.id, p.label]), D.protocol);
+  fill($("dmxPort"), (D.ports || []).map(p => [p.name, (p.name + " " + (p.desc || "")).trim()]), L.dmx_port || D.choice);
+  $("dmxGo").textContent = L.dmx_on ? T("Scollega") : T("▶ Collega");
+  $("dmxGo").className = L.dmx_on ? "grow" : "primary grow";
+  $("dmxGo").disabled = !L.dmx_on && !(D.ports || []).length;
+  renderLights();
+  $("headsCard").style.display = (S.lights || []).some(l => l.moving) ? "" : "none";
+  // test without player
+  const songs = S.songs || [];
+  fill($("testSong"), songs.map((s, i) => [i, `${s.program} · ${s.name}`]), L.song);
+  const si = Number($("testSong").value) || 0;
+  fill($("testScene"), ((songs[si] || {}).scenes || []).map((n, i) => [i, `${i} · ${n}`]), null);
+  // orientation
+  const C = S.calib;
+  $("calibSheet").classList.toggle("on", !!C);
+  if (C) {
+    $("calibTitle").textContent = C.step === 1 ? T("Orientamento 1/2") : T("Orientamento 2/2");
+    $("calibText").textContent = (C.step === 1 ? T("Le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico?")
+      : T("Ora il pan ha girato di un quarto. Dove puntano adesso?")) + (C.names ? "  (" + C.names.join(", ") + ")" : "");
+    $("calibRetry").style.display = C.retry ? "" : "none";
+  }
+  $("saveSheet").classList.toggle("on", !!S.save_pending && !C);
+  if (S.save_pending) {
+    $("saveProject").textContent = S.file ? T("Salva nel progetto ({})", S.file) : T("Salva nel progetto");
+    $("saveProject").disabled = !S.can_save;
+    if (!$("newName").value) $("newName").value = S.new_name || "";
+  }
+  // messages of the window (saved, errors)
+  if (S.msg && S.msg.id !== lastMsg) { if (lastMsg !== null && S.msg.text) toast(S.msg.text, S.msg.error); lastMsg = S.msg.id; }
+}
+
+let lightsKey = "";
+function renderLights() {
+  const q = $("filter").value.trim().toLowerCase();
+  const key = JSON.stringify(S.lights) + q + lang;
+  if (key === lightsKey) return;
+  lightsKey = key;
+  const rows = (S.lights || []).filter(l => !q || (l.name + " " + l.model + " " + l.group + " " + l.start).toLowerCase().includes(q));
+  $("lights").innerHTML = rows.length ? rows.map(l => {
+    const tags = [T("{} canali", l.channels), l.group, l.hanging ? T("appeso") : T("a terra")];
+    if (l.mode) tags.unshift(T("modo {}", l.mode));
+    if (l.moving) { tags.push(T("centro del pan {}", l.pan_home)); if (l.pan_invert) tags.push(T("pan invertito")); if (l.tilt_invert) tags.push(T("tilt invertito")); }
+    const a = String(l.start).padStart(3, "0"), b = String(l.end).padStart(3, "0");
+    return `<div class="light"><div class="addr">${a}<small>→ ${b}</small></div>
+      <div><b>${esc(l.name)}</b><span class="muted">${esc(l.model)}</span><div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div></div>
+      <button class="icon" data-identify="${l.id}" title="${esc(T("Identifica"))}">💡</button></div>`;
+  }).join("") : `<div class="muted">${esc(T("Nessun faro"))}</div>`;
+}
+
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    S = await r.json();
+    $("lost").style.display = "none";
+    render();
+  } catch (e) { $("lost").style.display = "block"; }
+  busy = false;
+}
+
+// navigation (the tab is also in the address: #conn, #lights, #more can be bookmarked)
+function openTab(name) {
+  if (!$("tab-" + name)) name = "live";
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + name));
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { history.replaceState(null, "", "#" + b.dataset.tab); openTab(b.dataset.tab); window.scrollTo(0, 0); });
+openTab(location.hash.slice(1));
+// live
+$("blackout").onclick = () => cmd({ cmd: "blackout", on: !(S && S.live && S.live.blackout) });
+let masterTimer;
+$("master").oninput = e => {
+  dragging = true; $("masterVal").textContent = e.target.value + "%";
+  clearTimeout(masterTimer); masterTimer = setTimeout(() => cmd({ cmd: "master", value: e.target.value / 100 }, true), 60);
+};
+$("master").onchange = e => { cmd({ cmd: "master", value: e.target.value / 100 }); setTimeout(() => dragging = false, 400); };
+// connections
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => cmd({ cmd: b.dataset.cmd }));
+for (const id of ["midiPort", "dmxPort", "dmxProto"]) $(id).onchange = () => $(id).dataset.user = "1";
+$("midiChannel").onchange = e => cmd({ cmd: "midi_channel", channel: Number(e.target.value) });
+$("midiGo").onclick = () => {
+  if (S.midi.connected) cmd({ cmd: "midi_disconnect" });
+  else { cmd({ cmd: "midi_connect", port: $("midiPort").value }); $("midiPort").dataset.user = ""; }
+};
+$("dmxGo").onclick = () => {
+  if (S.live.dmx_on) cmd({ cmd: "dmx_disconnect" });
+  else { cmd({ cmd: "dmx_connect", port: $("dmxPort").value, protocol: $("dmxProto").value }); $("dmxPort").dataset.user = ""; $("dmxProto").dataset.user = ""; }
+};
+// lights
+$("filter").oninput = renderLights;
+$("lights").onclick = e => { const b = e.target.closest("[data-identify]"); if (b) cmd({ cmd: "identify", id: Number(b.dataset.identify) }); };
+// orientation: pick the heads, then answer
+$("calibOpen").onclick = () => {
+  const heads = (S.lights || []).filter(l => l.moving);
+  const groups = [...new Set(heads.map(h => h.group))];
+  $("pickList").innerHTML = heads.length ? groups.map(g => `<div class="muted" style="margin-top:6px">${esc(g)}</div>` +
+    heads.filter(h => h.group === g).map(h => `<label class="check"><input type="checkbox" value="${h.id}" checked> ${esc(h.name)} <span class="muted">· ${esc(h.start)}</span></label>`).join("")).join("")
+    : `<div class="muted">${esc(T("Nessuna testa mobile"))}</div>`;
+  $("pickSheet").classList.add("on");
+};
+$("pickCancel").onclick = () => $("pickSheet").classList.remove("on");
+$("pickGo").onclick = () => {
+  const ids = [...$("pickList").querySelectorAll("input:checked")].map(i => Number(i.value));
+  if (!ids.length) return;
+  $("pickSheet").classList.remove("on");
+  cmd({ cmd: "calib_start", ids });
+};
+document.querySelectorAll("[data-dir]").forEach(b => b.onclick = () => cmd({ cmd: "calib_answer", dir: b.dataset.dir }));
+$("calibCancel").onclick = () => cmd({ cmd: "calib_cancel" });
+$("saveProject").onclick = () => cmd({ cmd: "save", mode: "project" });
+$("saveNew").onclick = () => cmd({ cmd: "save", mode: "new", name: $("newName").value.trim() });
+$("saveNone").onclick = () => cmd({ cmd: "save", mode: "none" });
+// test without player
+const liveGuard = () => !(S && S.live && S.live.playing && S.live.by_midi) || confirm(T("Lo show è in onda dal MIDI: comandare le luci da qui?"));
+$("testSong").onchange = () => { $("testSong").dataset.user = "1"; $("testScene").dataset.key = ""; render(); };
+const song = () => Number($("testSong").value) || 0;
+$("testFrom").onclick = () => liveGuard() && cmd({ cmd: "test_scene", song: song(), scene: Number($("testScene").value) || 0 });
+$("testStart").onclick = () => liveGuard() && cmd({ cmd: "test_start", song: song() });
+$("testSel").onclick = () => liveGuard() && cmd({ cmd: "test_song", song: song() });
+$("testStop").onclick = () => cmd({ cmd: "test_stop" });
+
+translateStatic();
+poll();
+setInterval(poll, 600);
+</script>
+</body>
+</html>

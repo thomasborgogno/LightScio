@@ -223,18 +223,20 @@ impl App {
             self.path.clone()
         };
         if let Some(p) = path {
-            match serde_json::to_string_pretty(&self.project) {
-                Ok(text) => match std::fs::write(&p, text) {
-                    Ok(()) => {
-                        self.status = crate::i18n::t(&format!("Salvato in {}", p.display()));
-                        self.path = Some(p);
-                        self.mark_saved();
-                    }
-                    Err(e) => self.status = crate::i18n::t(&format!("Impossibile salvare: {e}")),
-                },
-                Err(e) => self.status = crate::i18n::t(&format!("Impossibile salvare: {e}")),
+            if let Err(e) = self.write_project(p) {
+                self.status = e;
             }
         }
+    }
+
+    /// Save the project into `p`, which becomes the open file. The error is a message for people.
+    pub fn write_project(&mut self, p: std::path::PathBuf) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(&self.project).map_err(|e| crate::i18n::t(&format!("Impossibile salvare: {e}")))?;
+        std::fs::write(&p, text).map_err(|e| crate::i18n::t(&format!("Impossibile salvare: {e}")))?;
+        self.status = crate::i18n::t(&format!("Salvato in {}", p.display()));
+        self.path = Some(p);
+        self.mark_saved();
+        Ok(())
     }
 
     pub fn export_midi(&mut self, all: bool) {

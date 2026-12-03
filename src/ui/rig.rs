@@ -41,6 +41,48 @@ fn pan_home_combo(ui: &mut egui::Ui, salt: &str, home: &mut PanHome, mixed: bool
 const HOME_HINT: &str = "Lo show, l'anteprima e le posizioni parlano di direzioni sul palco: questi valori servono solo a tradurle nel pan e tilt della testa sull'uscita DMX.";
 
 impl App {
+    /// Start the search of the orientation of moving heads (`from_web`: asked by the control web app).
+    pub fn calib_start(&mut self, ids: Vec<u32>, from_web: bool) {
+        let before = self.project.fixtures.iter().filter(|f| ids.contains(&f.id)).map(|f| (f.id, f.pan_home, f.pan_invert)).collect();
+        self.calib = Some(Calib { ids, step: 1, retry: false, from_web, before });
+    }
+
+    /// Stop the search and put back how the heads were.
+    pub fn calib_cancel(&mut self) {
+        if let Some(c) = self.calib.take() {
+            for (id, home, inv) in c.before {
+                if let Some(f) = self.project.fixtures.iter_mut().find(|f| f.id == id) {
+                    (f.pan_home, f.pan_invert) = (home, inv);
+                }
+            }
+        }
+    }
+
+    /// Where the heads point now. Step 1 gives the centre of the pan, step 2 whether the pan
+    /// is inverted. True when the search is over.
+    pub fn calib_answer(&mut self, a: PanHome) -> bool {
+        let Some(c) = self.calib.as_mut() else { return false };
+        let ids = c.ids.clone();
+        if c.step == 1 {
+            (c.step, c.retry) = (2, false);
+            for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
+                f.pan_home = a;
+            }
+            return false;
+        }
+        let home = self.project.fixtures.iter().find(|f| ids.contains(&f.id)).map(|f| f.pan_home).unwrap_or_default();
+        if a != home.quarter(true) && a != home.quarter(false) {
+            c.retry = true;
+            return false;
+        }
+        for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
+            f.pan_invert = a == home.quarter(false);
+        }
+        self.calib = None;
+        self.push_project();
+        true
+    }
+
     /// "Trova orientamento": the selected moving heads light up at the centre of their
     /// pan, then a quarter turned, and the user says where they point.
     fn calib_ui(&mut self, ui: &mut egui::Ui, ids: Vec<u32>) {
@@ -50,11 +92,15 @@ impl App {
                 .on_hover_text(ts("Le teste selezionate si accendono e si muovono (anche sull'uscita DMX): tu dici dove puntano, e centro del pan e pan invertito si impostano da soli"))
                 .clicked()
             {
-                self.calib = Some(Calib { ids, step: 1, retry: false });
+                self.calib_start(ids, false);
             }
             return;
         };
-        let (step, retry, ids) = (c.step, c.retry, c.ids.clone());
+        if c.from_web {
+            ui.label(RichText::new(ts("Orientamento in corso dal telefono…")).color(Color32::GRAY));
+            return;
+        }
+        let (step, retry) = (c.step, c.retry);
         let mut answer = None;
         let mut cancel = false;
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -79,29 +125,13 @@ impl App {
             });
         });
         if cancel {
-            self.calib = None;
-            return;
-        }
-        let Some(a) = answer else { return };
-        if step == 1 {
-            for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
-                f.pan_home = a;
+            self.calib_cancel();
+        } else if let Some(a) = answer {
+            if self.calib_answer(a) {
+                self.status = ts("Orientamento delle teste trovato: lo show ora punta dove deve. Salva il progetto per ricordarlo.").into();
             }
-            self.calib = Some(Calib { ids, step: 2, retry: false });
-            return;
-        }
-        let home = self.project.fixtures.iter().find(|f| ids.contains(&f.id)).map(|f| f.pan_home).unwrap_or_default();
-        if a == home.quarter(true) || a == home.quarter(false) {
-            for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
-                f.pan_invert = a == home.quarter(false);
-            }
-            self.calib = None;
-            self.status = ts("Orientamento delle teste salvato: lo show ora punta dove deve").into();
-        } else {
-            self.calib = Some(Calib { ids, step: 2, retry: true });
         }
     }
-
 
     pub fn select_fixture(&mut self, id: u32, additive: bool) {
         if additive {

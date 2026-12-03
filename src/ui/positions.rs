@@ -99,10 +99,11 @@ impl App {
     /// over the show, while the panel is open in the rig tab.
     pub fn sync_aim_preview(&mut self) {
         // the search of the mounting of the heads ends when they are no longer selected
-        if self.calib.as_ref().is_some_and(|c| self.tab != Tab::Rig || !c.ids.iter().all(|i| self.sel_set.contains(i) || self.sel_fixture == Some(*i))) {
-            self.calib = None;
+        // (the one of the web app goes on whatever the window shows)
+        if self.calib.as_ref().is_some_and(|c| !c.from_web && (self.tab != Tab::Rig || !c.ids.iter().all(|i| self.sel_set.contains(i) || self.sel_fixture == Some(*i)))) {
+            self.calib_cancel();
         }
-        let preview = if let (Tab::Rig, Some(c)) = (self.tab, &self.calib) {
+        let preview = if let Some(c) = self.calib.as_ref().filter(|c| c.from_web || self.tab == Tab::Rig) {
             // the head at its own pan 0 (step 1) or +90° (step 2), tilted by 45°, lit
             let head_pan = if c.step == 1 { 0.0 } else { 90.0 };
             let aims = self.project.fixtures.iter().filter(|f| c.ids.contains(&f.id)).map(|f| (f.id, crate::engine::from_head(f, head_pan, 0.0).0, 45.0)).collect::<Vec<_>>();

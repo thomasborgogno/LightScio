@@ -22,6 +22,7 @@ pub mod stage;
 pub mod timeline;
 pub mod topbar;
 pub mod update;
+pub mod web;
 
 /// A colour of the show (RGB bytes) as an egui colour.
 pub fn c32(c: [u8; 3]) -> egui::Color32 {
