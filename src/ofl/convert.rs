@@ -472,7 +472,19 @@ fn cap_info(fx: &Value, c: &Cap, base: &str) -> CapInfo {
     if let Some(h) = v.get("hold").map(pretty).filter(|h| !h.is_empty()) {
         values = if values.is_empty() { format!("hold {h}") } else { format!("{values}, hold {h}") };
     }
-    CapInfo { start: c.start, end: c.end, typ: c.typ.to_string(), what, values, comment: s(v, "comment").to_string(), colors }
+    // which slot of which wheel the range selects (for the preview of gobos)
+    let (wheel, slot, slot_end) = if matches!(c.typ, "WheelSlot" | "WheelShake" | "WheelSlotRotation" | "WheelRotation") {
+        let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+        let (a, b) = match (num("slotNumber"), num("slotNumberStart"), num("slotNumberEnd")) {
+            (Some(n), _, _) => (n, n),
+            (None, Some(a), Some(b)) => (a, b),
+            _ => (0.0, 0.0),
+        };
+        (cap_wheel(c, base).to_string(), a, b)
+    } else {
+        (String::new(), 0.0, 0.0)
+    };
+    CapInfo { start: c.start, end: c.end, typ: c.typ.to_string(), what, values, comment: s(v, "comment").to_string(), colors, wheel, slot, slot_end }
 }
 
 fn wheels(fx: &Value) -> Vec<WheelInfo> {
@@ -496,7 +508,7 @@ fn wheels(fx: &Value) -> Vec<WheelInfo> {
                     if let Some(Value::String(r)) = sl.get("resource") {
                         detail.push(r.clone());
                     }
-                    SlotInfo { typ: s(sl, "type").to_string(), name: s(sl, "name").to_string(), colors: hex_list(sl.get("colors")), detail: detail.join(", ") }
+                    SlotInfo { typ: s(sl, "type").to_string(), name: s(sl, "name").to_string(), colors: hex_list(sl.get("colors")), detail: detail.join(", "), resource: s(sl, "resource").to_string() }
                 })
                 .collect(),
         })

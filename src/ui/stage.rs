@@ -3,6 +3,7 @@
 
 use crate::engine::FxState;
 use crate::i18n::ts;
+use crate::gobo::Gobos;
 use crate::model::*;
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 
@@ -106,10 +107,12 @@ pub fn draw_perspective(
     time: f64,
     pick: Option<f32>,
     marks: &[[f32; 3]],
+    gobos: &mut Gobos,
 ) -> Option<StageClick> {
     let (resp, painter) = ui.allocate_painter(size, Sense::click());
     let rect = resp.rect;
     let st = &project.stage;
+    let ctx = ui.ctx().clone();
     let w = st.width.max(2.0);
     let d = st.depth.max(1.0);
     let zmax = st.truss_front.max(st.truss_back).max(3.0) + 0.6;
@@ -277,7 +280,28 @@ pub fn draw_perspective(
             let r = (len * half).max(0.1);
             let c = cam.p(end[0], end[1], 0.0);
             let sc = cam.scale_at(end[1]);
-            painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.35 * dim)));
+            // the gobo of the fixture (from the wheel slot its channel selects), if the library has its image
+            let tex = s.gobo.and_then(|(w, sl)| def?.wheels.get(w as usize)?.slots.get(sl as usize)).and_then(|sl| gobos.texture(&ctx, &sl.resource));
+            match tex {
+                Some(tex) => {
+                    // faint halo, and the pattern: a square image squashed into the ellipse of the spot
+                    painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.06 * dim)));
+                    let spin = if s.gobo_shake { (time * 22.0).sin() as f32 * 0.22 } else { 0.0 };
+                    let (sn, cs) = spin.sin_cos();
+                    let corner = |x: f32, y: f32| pos2(c.x + (x * cs - y * sn) * r * sc, c.y + (x * sn + y * cs) * r * sc * 0.28);
+                    let col = rgba(s.rgb, 0.8 * dim);
+                    let mut m = egui::Mesh::with_texture(tex);
+                    for (x, y, u, v) in [(-1.0, -1.0, 0.0, 0.0), (1.0, -1.0, 1.0, 0.0), (1.0, 1.0, 1.0, 1.0), (-1.0, 1.0, 0.0, 1.0)] {
+                        m.vertices.push(egui::epaint::Vertex { pos: corner(x, y), uv: pos2(u, v), color: col });
+                    }
+                    m.add_triangle(0, 1, 2);
+                    m.add_triangle(0, 2, 3);
+                    painter.add(Shape::mesh(m));
+                }
+                None => {
+                    painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.35 * dim)));
+                }
+            }
         }
     }
 

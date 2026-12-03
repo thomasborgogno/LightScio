@@ -192,6 +192,15 @@ pub struct CapInfo {
     /// Colours shown by this range (colour presets, colour wheel slots).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<[u8; 3]>,
+    /// Wheel this range works on (wheel slot, shake, rotation capabilities).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wheel: String,
+    /// Slot of that wheel the range selects, one-based (a fraction = between two slots);
+    /// 0 = none. `slot_end` differs from `slot` when the range scrolls through slots.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slot: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slot_end: f32,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
@@ -211,6 +220,9 @@ pub struct SlotInfo {
     /// Extra data (colour temperature, prism facets, gobo resource, …).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
+    /// Library resource of a gobo image, e.g. "gobos/circular-drops".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resource: String,
 }
 
 /// Data sheet of a library fixture, for the given DMX mode.
@@ -343,4 +355,8 @@ pub fn channel_map(old: &FixtureDef, new: &FixtureDef) -> Vec<Option<usize>> {
         }
     }
     out
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }

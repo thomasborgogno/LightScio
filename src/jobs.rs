@@ -63,6 +63,7 @@ impl App {
                     self.ofl_info = Some(info);
                 }
                 Msg::Updated(list, info) => {
+                    self.gobos.clear();
                     self.ofl = list;
                     self.ofl_cache.clear();
                     self.status = t(&format!(

@@ -23,7 +23,7 @@ impl App {
             let avail = ui.available_size();
             let stage_h = (avail.y * self.project.view.stage_frac).clamp(80.0, (avail.y - 160.0).max(80.0));
             let t = self.now();
-            if let Some(stage::StageClick::Fixture(id)) = stage::draw_perspective(ui, vec2(avail.x, stage_h), &self.project, &self.catalog, &self.states, self.sel_fixture, t, None, &[]) {
+            if let Some(stage::StageClick::Fixture(id)) = stage::draw_perspective(ui, vec2(avail.x, stage_h), &self.project, &self.catalog, &self.states, self.sel_fixture, t, None, &[], &mut self.gobos) {
                 let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
                 self.select_fixture(id, add);
             }

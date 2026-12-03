@@ -10,6 +10,7 @@ mod demo;
 mod dmx;
 mod engine;
 mod files;
+mod gobo;
 mod i18n;
 mod jobs;
 mod live;

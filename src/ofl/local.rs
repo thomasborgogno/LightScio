@@ -7,7 +7,7 @@ use super::*;
 /// Fixtures imported by the user, in OFL format, laid out like the library:
 /// `<app data>/local-fixtures/<manufacturer>/<fixture>.json` + `manufacturers.json`.
 pub fn local_dir() -> Option<PathBuf> {
-    eframe::storage_dir(crate::APP_NAME).map(|d| d.join("local-fixtures"))
+    super::data_dir().map(|d| d.join("local-fixtures"))
 }
 
 pub fn is_local(path: &Path) -> bool {

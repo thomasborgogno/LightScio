@@ -215,7 +215,7 @@ impl App {
                     let editing = self.show_positions && self.pos_sel.and_then(|id| self.project.position(id)).is_some();
                     let pick = editing.then_some(self.pos_height);
                     let marks = if editing { self.position_marks() } else { vec![] };
-                    match stage::draw_perspective(ui, vec2(avail.x, avail.y - 24.0), &self.project, &self.catalog, &self.states, self.sel_fixture, t, pick, &marks) {
+                    match stage::draw_perspective(ui, vec2(avail.x, avail.y - 24.0), &self.project, &self.catalog, &self.states, self.sel_fixture, t, pick, &marks, &mut self.gobos) {
                         Some(stage::StageClick::Fixture(id)) => {
                             let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
                             self.select_fixture(id, add);

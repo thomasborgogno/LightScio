@@ -52,9 +52,18 @@ impl LibInfo {
     }
 }
 
+/// The data folder of the program. `LUCI_DATA_DIR` (a development aid, e.g. for
+/// screenshots or a portable copy) replaces the usual per-user folder.
+pub fn data_dir() -> Option<PathBuf> {
+    match std::env::var_os("LUCI_DATA_DIR").filter(|d| !d.is_empty()) {
+        Some(d) => Some(PathBuf::from(d)),
+        None => eframe::storage_dir(crate::APP_NAME),
+    }
+}
+
 /// Folder of the downloaded library (inside the app data folder).
 pub fn lib_dir() -> Option<PathBuf> {
-    eframe::storage_dir(crate::APP_NAME).map(|d| d.join("ofl"))
+    data_dir().map(|d| d.join("ofl"))
 }
 
 pub fn fixtures_dir(lib: &Path) -> PathBuf {
@@ -144,43 +153,64 @@ pub fn latest() -> Result<(String, String), String> {
     Ok((sha.to_string(), date.to_string()))
 }
 
-/// Unpack `<root>/fixtures/**.json` of the repository archive into `out`.
-/// Returns the number of fixtures (redirect files are skipped).
-fn extract(zip_path: &Path, out: &Path) -> Result<usize, String> {
+/// Names of the library are plain (a:b would be a drive on Windows).
+fn plain_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+}
+
+/// Unpack the repository archive into `root`: `fixtures/**.json` and the gobo
+/// images and descriptions of `resources/gobos/`. Returns the number of fixtures
+/// (redirect files are skipped).
+fn extract(zip_path: &Path, root: &Path) -> Result<usize, String> {
     let file = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(file).map_err(|e| format!("archivio non valido: {e}"))?;
     let mut n = 0;
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|e| format!("archivio non valido: {e}"))?;
-        if !e.is_file() {
+        if !e.is_file() || e.size() > 5_000_000 {
             continue;
         }
         let Some(p) = e.enclosed_name() else { continue };
         let parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+        let last = parts.last().map(|s| s.as_str()).unwrap_or("");
         // "<root>/fixtures/manufacturers.json" or "<root>/fixtures/<manufacturer>/<fixture>.json"
-        if parts.len() < 3 || parts.len() > 4 || parts[1] != "fixtures" || !parts.last().map(|s| s.ends_with(".json")).unwrap_or(false) {
+        let is_fixture = parts.len() == 4 && parts[1] == "fixtures" && last.ends_with(".json");
+        let is_manufacturers = parts.len() == 3 && parts[1] == "fixtures" && last.ends_with(".json");
+        // "<root>/resources/gobos/<gobo>.(svg|png|json)"
+        let is_gobo = parts.len() == 4 && parts[1] == "resources" && parts[2] == "gobos" && [".svg", ".png", ".json"].iter().any(|x| last.ends_with(x));
+        if !(is_fixture || is_manufacturers || is_gobo) || !parts[1..].iter().all(|c| plain_name(c)) {
             continue;
         }
-        // names of the library are plain (a:b would be a drive on Windows); files are small
-        if !parts[2..].iter().all(|c| c.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))) || e.size() > 5_000_000 {
+        let mut bytes = Vec::new();
+        e.read_to_end(&mut bytes).map_err(|e| format!("archivio non valido: {e}"))?;
+        if is_fixture && String::from_utf8_lossy(&bytes).contains("\"redirectTo\"") {
             continue;
         }
-        let mut text = String::new();
-        e.read_to_string(&mut text).map_err(|e| format!("archivio non valido: {e}"))?;
-        let is_fixture = parts.len() == 4;
-        if is_fixture && text.contains("\"redirectTo\"") {
-            continue;
-        }
-        let dest = parts[2..].iter().fold(out.to_path_buf(), |p, c| p.join(c));
+        let dest = parts[1..].iter().fold(root.to_path_buf(), |p, c| p.join(c));
         if let Some(d) = dest.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&dest, text).map_err(|e| e.to_string())?;
+        std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
         if is_fixture {
             n += 1;
         }
     }
     Ok(n)
+}
+
+/// Folder of the gobo images of the installed library.
+pub fn gobos_dir(lib: &Path) -> PathBuf {
+    lib.join("resources").join("gobos")
+}
+
+/// The image file of a gobo resource ("gobos/circular-drops"), if the library has it.
+pub fn gobo_file(resource: &str) -> Option<PathBuf> {
+    let key = resource.strip_prefix("gobos/")?;
+    if !plain_name(key) {
+        return None;
+    }
+    let dir = gobos_dir(&lib_dir()?);
+    ["svg", "png"].iter().map(|x| dir.join(format!("{key}.{x}"))).find(|p| p.is_file())
 }
 
 /// Download the fixtures at commit `sha` and replace the installed library.
@@ -198,7 +228,7 @@ fn install(sha: &str, date: &str, progress: &Arc<Mutex<f32>>) -> Result<LibInfo,
     }
     let tmp = parent.join(format!("ofl.new-{tag}"));
     let _ = std::fs::remove_dir_all(&tmp);
-    let res = extract(&zip_path, &fixtures_dir(&tmp));
+    let res = extract(&zip_path, &tmp);
     let _ = std::fs::remove_file(&zip_path);
     let n = match res {
         Ok(n) if n >= MIN_FIXTURES => n,
@@ -273,7 +303,7 @@ fn run(mode: Update, progress: &Arc<Mutex<f32>>, tx: &mpsc::Sender<Msg>) {
     let due = match mode {
         Update::Never => false,
         Update::Now => true,
-        Update::IfDue => info.as_ref().map(|i| now().saturating_sub(i.checked) > CHECK_EVERY).unwrap_or(true),
+        Update::IfDue => info.as_ref().map(|i| now().saturating_sub(i.checked) > CHECK_EVERY || !gobos_dir(&lib).is_dir()).unwrap_or(true),
     };
     if !due {
         return;
@@ -286,7 +316,8 @@ fn run(mode: Update, progress: &Arc<Mutex<f32>>, tx: &mpsc::Sender<Msg>) {
             return;
         }
     };
-    if let Some(mut i) = info.filter(|i| i.sha == sha) {
+    // a library installed before gobo images were kept is refreshed once, even with the same version
+    if let Some(mut i) = info.filter(|i| i.sha == sha && gobos_dir(&lib).is_dir()) {
         i.checked = now();
         let _ = write_info(&lib, &i);
         let _ = tx.send(Msg::UpToDate(i));

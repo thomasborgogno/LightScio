@@ -183,6 +183,8 @@ pub struct App {
     pub pos_light: bool,
     /// Last position preview sent to the DMX thread.
     pub aim_sent: Option<crate::live::AimPreview>,
+    /// Textures of the gobos of the library, drawn in the stage preview.
+    pub gobos: crate::gobo::Gobos,
     /// Fixtures imported by the user (local library, OFL format).
     pub local_lib: Vec<crate::ofl::OflEntry>,
     /// OFL files picked for import, waiting for confirmation.
@@ -359,6 +361,7 @@ impl App {
             pos_height: 1.2,
             pos_light: true,
             aim_sent: None,
+            gobos: Default::default(),
             local_lib: crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default(),
             local_import: None,
         };
@@ -436,6 +439,38 @@ impl App {
                     if std::env::var("LUCI_FADERS").is_ok() {
                         app.show_faders = true;
                         app.stage_mode = StageMode::Perspective;
+                    }
+                    // optional: LUCI_GOBO=<search text> hangs four lights of that library fixture
+                    // on the truss, aimed at the floor, each showing another gobo of its wheel
+                    if let Ok(q) = std::env::var("LUCI_GOBO") {
+                        let found = app.ofl.iter().find(|e| e.key.contains(&q.to_lowercase())).map(|e| e.path.clone());
+                        let def = found.and_then(|p| crate::ofl::load(&p).ok()).and_then(|v| v.into_iter().find(|d| d.has(ChannelKind::Gobo)));
+                        if let Some(def) = def {
+                            app.project.fixtures.clear();
+                            app.add_fixtures(def.clone(), 4);
+                            let truss = app.project.stage.truss_front;
+                            let ids: Vec<u32> = app.project.fixtures.iter().map(|f| f.id).collect();
+                            for f in &mut app.project.fixtures {
+                                (f.hanging, f.y, f.z) = (true, 1.5, truss);
+                            }
+                            let ch = |k: ChannelKind| def.channels.iter().position(|c| c.kind == k);
+                            for (n, id) in ids.iter().enumerate() {
+                                let mut set = |k: ChannelKind, v: u8| {
+                                    if let Some(c) = ch(k) {
+                                        app.manual.values.insert((*id, c), v);
+                                    }
+                                };
+                                set(ChannelKind::Dimmer, 255);
+                                set(ChannelKind::Pan, 212); // towards the back
+                                set(ChannelKind::Tilt, 165);
+                                if let Some(g) = ch(ChannelKind::Gobo) {
+                                    // the (n+2)-th slot of the wheel: after "open"
+                                    let cap = def.channels[g].caps.iter().find(|c| c.typ == "WheelSlot" && c.slot as usize == n + 2);
+                                    app.manual.values.insert((*id, g), cap.map(|c| c.start).unwrap_or(0));
+                                }
+                            }
+                            app.stage_mode = StageMode::Perspective;
+                        }
                     }
                     // optional: LUCI_POSITIONS=1 opens the moving-head positions with one aimed at the singer
                     if std::env::var("LUCI_POSITIONS").is_ok() {

@@ -14,6 +14,10 @@ pub struct FxState {
     pub tilt: f32,
     /// 0 = no strobe, 1 = fastest.
     pub strobe: f32,
+    /// Gobo shown by the beam: (wheel, slot) of the fixture model, zero-based.
+    pub gobo: Option<(u8, u8)>,
+    /// The gobo shakes (the "gobo bounce" ranges of the channel).
+    pub gobo_shake: bool,
 }
 
 impl FxState {
@@ -25,6 +29,8 @@ impl FxState {
             pan: l(a.pan, b.pan),
             tilt: l(a.tilt, b.tilt),
             strobe: if k < 0.5 { a.strobe } else { b.strobe },
+            gobo: if k < 0.5 { a.gobo } else { b.gobo },
+            gobo_shake: if k < 0.5 { a.gobo_shake } else { b.gobo_shake },
         }
     }
 }
@@ -139,7 +145,7 @@ fn look_state(
             0.15 + 0.85 * hash(slot * 131 + k as u64 * 7 + inst.id as u64).powf(2.0)
         }
     };
-    let mut st = FxState { rgb, dim: look.intensity * m, pan: inst.aim_pan, tilt: inst.aim_tilt, strobe: look.strobe };
+    let mut st = FxState { rgb, dim: look.intensity * m, pan: inst.aim_pan, tilt: inst.aim_tilt, strobe: look.strobe, ..Default::default() };
     let moving = def.map(|d| d.kind.is_moving()).unwrap_or(false);
     if moving {
         let s = look.move_size;
@@ -594,6 +600,23 @@ pub fn apply_manual_states(p: &Project, catalog: &[FixtureDef], m: &Manual, stat
     }
 }
 
+/// The gobo a channel of the model selects at DMX value `v`: ((wheel, slot), shaking).
+/// Only slots with an image (type Gobo) count; "Open" and the rest give None.
+pub fn gobo_at(def: &FixtureDef, channel: usize, v: u8) -> Option<((u8, u8), bool)> {
+    let cap = def.channels.get(channel)?.caps.iter().find(|c| c.start <= v && v <= c.end)?;
+    if cap.slot <= 0.0 || !matches!(cap.typ.as_str(), "WheelSlot" | "WheelShake") {
+        return None;
+    }
+    let w = def.wheels.iter().position(|w| w.name == cap.wheel)?;
+    let slots = &def.wheels[w].slots;
+    // a range that scrolls through the slots selects one by the position of the value in it
+    let frac = if cap.end > cap.start { (v - cap.start) as f32 / (cap.end - cap.start) as f32 } else { 0.0 };
+    let n = cap.slot + (cap.slot_end - cap.slot) * frac;
+    let idx = (n.round() as i64 - 1).rem_euclid(slots.len().max(1) as i64) as usize;
+    let slot = slots.get(idx)?;
+    (slot.typ == "Gobo" && !slot.resource.is_empty()).then_some(((w as u8, idx as u8), cap.typ == "WheelShake"))
+}
+
 /// Inverse of `write_dmx` for the given kinds of channel.
 fn read_dmx(def: &FixtureDef, inst: &FixtureInstance, uni: &[u8; 512], touched: &[ChannelKind], st: &mut FxState) {
     use ChannelKind as K;
@@ -656,6 +679,18 @@ fn read_dmx(def: &FixtureDef, inst: &FixtureInstance, uni: &[u8; 512], touched: 
     if has(K::Strobe) {
         let v = raw(K::Strobe).unwrap_or(0);
         st.strobe = if v >= 10 { ((v - 10) as f32 / 245.0).max(0.05) } else { 0.0 };
+    }
+    if has(K::Gobo) {
+        // the first gobo channel that selects a gobo with an image wins
+        let found = def.channels.iter().enumerate().filter(|(_, c)| c.kind == K::Gobo).find_map(|(i, _)| {
+            let a = inst.address as usize + i;
+            let v = (1..=512).contains(&a).then(|| uni[a - 1])?;
+            gobo_at(def, i, v)
+        });
+        (st.gobo, st.gobo_shake) = match found {
+            Some((g, shake)) => (Some(g), shake),
+            None => (None, false),
+        };
     }
 }
 
@@ -788,4 +823,47 @@ mod tests {
 
 
 
+
+    /// A spot with a gobo wheel (open, two gobos) selected by a "Pattern" channel.
+    fn gobo_spot() -> FixtureDef {
+        let mut d = crate::catalog::builtin().into_iter().find(|d| d.id == "head-spot-11").unwrap();
+        d.wheels = vec![WheelInfo {
+            name: "Gobo Wheel".into(),
+            slots: vec![
+                SlotInfo { typ: "Open".into(), ..Default::default() },
+                SlotInfo { typ: "Gobo".into(), name: "Spiral".into(), resource: "gobos/5-fold-swirl".into(), ..Default::default() },
+                SlotInfo { typ: "Gobo".into(), name: "Ring".into(), resource: "gobos/circle-outline".into(), ..Default::default() },
+            ],
+        }];
+        let cap = |start, end, typ: &str, slot: f32, slot_end: f32| CapInfo { start, end, typ: typ.into(), wheel: "Gobo Wheel".into(), slot, slot_end, ..Default::default() };
+        let pattern = d.channels.iter().position(|c| c.kind == ChannelKind::Gobo).unwrap();
+        d.channels[pattern].caps = vec![cap(0, 9, "WheelSlot", 1.0, 1.0), cap(10, 19, "WheelSlot", 2.0, 2.0), cap(20, 29, "WheelSlot", 3.0, 3.0), cap(30, 39, "WheelShake", 2.0, 2.0), cap(40, 49, "WheelSlot", 2.0, 3.0)];
+        d
+    }
+
+    #[test]
+    fn the_pattern_channel_selects_the_gobo() {
+        let d = gobo_spot();
+        let pattern = d.channels.iter().position(|c| c.kind == ChannelKind::Gobo).unwrap();
+        assert_eq!(gobo_at(&d, pattern, 5), None, "open");
+        assert_eq!(gobo_at(&d, pattern, 12), Some(((0, 1), false)));
+        assert_eq!(gobo_at(&d, pattern, 25), Some(((0, 2), false)));
+        assert_eq!(gobo_at(&d, pattern, 35), Some(((0, 1), true)), "shaking");
+        // a range scrolling from the 2nd to the 3rd slot
+        assert_eq!(gobo_at(&d, pattern, 41), Some(((0, 1), false)));
+        assert_eq!(gobo_at(&d, pattern, 49), Some(((0, 2), false)));
+        assert_eq!(gobo_at(&d, pattern, 200), None, "no capability there");
+        // through the faders / scene channels the preview shows it
+        let mut p = Project::default();
+        p.custom_defs.push(FixtureDef { id: "gobo-spot".into(), ..d.clone() });
+        p.fixtures.push(FixtureInstance { id: 1, def_id: "gobo-spot".into(), name: "s".into(), address: 1, x: 0.0, y: 0.0, z: 0.0, hanging: false, group: 0, aim_pan: 0.0, aim_tilt: 0.0 });
+        let mut m = Manual::default();
+        m.values.insert((1, pattern), 12);
+        let mut states = vec![FxState::default()];
+        apply_manual_states(&p, &[], &m, &mut states);
+        assert_eq!(states[0].gobo, Some((0, 1)));
+        m.values.insert((1, pattern), 3);
+        apply_manual_states(&p, &[], &m, &mut states);
+        assert_eq!(states[0].gobo, None);
+    }
 }

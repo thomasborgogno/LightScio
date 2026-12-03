@@ -18,6 +18,7 @@ LightSciò is a desktop app for Windows and macOS, written in Rust with [egui](h
    - **Custom groups:** the lights are programmed by group. The eight default groups can be renamed and you can create your own (e.g. *Wash dietro* and *Spot dietro*); every group has a *type* that tells the automatic generators and the hits how to use it.
    - **Moving-head positions (🎯):** named positions valid for the whole show ("Singer", "Guitarist", an "X" in the air…). Click on the 2.5D stage to aim the selected heads (floor point at a chosen height, or the backdrop), then fine-tune pan and tilt by hand. Scenes recall a position per group; the automatic generators never use them.
    - **Channels (🎚):** one fader per DMX channel of the selected lights, with flash buttons (live programmer).
+   - **Gobos in the preview:** when a channel (a fader, or a channel set by hand in a scene) selects a gobo slot of the fixture, the 2.5D view projects that gobo's image on the floor, in the colour of the light (shaking gobos wobble). The images come from the Open Fixture Library (`resources/gobos`), downloaded together with the fixtures; a library installed by an older version is refreshed once to get them. Fixtures already in a project keep the model they were saved with: give them the library model again (*Replace model*) to get gobo images.
 2. **Songs and analysis** — load the separate stems of each song (MP3, WAV, FLAC, OGG). LightSciò analyses them:
    - tempo and first downbeat (a click track, if present, gives the exact tempo);
    - song parts: intro, verse, pre-chorus, chorus, bridge, solo, breaks, ending;
@@ -151,7 +152,7 @@ Command-line options:
 - `.lucirig` — a lighting setup (stage, fixtures, groups, positions, custom fixture profiles).
 - `.mid` — the MIDI control track for the backing-track player.
 
-The program keeps its data (preferences, the downloaded Open Fixture Library in `ofl/`, your imported fixtures in `local-fixtures/`) in its application-data folder (`%APPDATA%\LightSciò\data` on Windows, `~/Library/Application Support/LightSciò` on macOS).
+The program keeps its data (preferences, the downloaded Open Fixture Library with its gobo images in `ofl/`, your imported fixtures in `local-fixtures/`) in its application-data folder (`%APPDATA%\LightSciò\data` on Windows, `~/Library/Application Support/LightSciò` on macOS).
 
 ## Fixture library: credits
 
