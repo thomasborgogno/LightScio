@@ -1,12 +1,11 @@
 //! "Live" tab: MIDI input, DMX output, live status and universe monitor.
 
 use crate::app::*;
-#[allow(unused_imports)]
 use crate::i18n::{t, ts};
 use crate::live::*;
 use crate::midi::MidiIn;
 use crate::model::*;
-use crate::stage;
+use crate::ui::stage;
 use egui::{pos2, vec2, Color32, Rect, RichText, Sense};
 
 impl App {

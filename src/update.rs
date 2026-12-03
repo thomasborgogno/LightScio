@@ -88,6 +88,12 @@ pub fn check(repo: &str) -> Result<Option<ReleaseInfo>, String> {
         }
     };
     let tag = v.get("tag_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    // an error answer of the API read through curl (e.g. rate limit) has a message and no tag
+    if tag.is_empty() {
+        if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
+            return Err(format!("GitHub: {m}"));
+        }
+    }
     if tag.is_empty() || !is_newer(&tag, current_version()) {
         return Ok(None);
     }
@@ -203,16 +209,34 @@ pub fn download_file(url: &str, path: &std::path::Path, size_hint: u64, progress
     Ok(done)
 }
 
+/// The installer is run without further questions: it must come from GitHub over https.
+fn trusted_asset_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host == "github.com"
+}
+
 /// Download the installer into the temp folder, reporting progress 0..1.
 pub fn download(info: &ReleaseInfo, progress: Arc<Mutex<f32>>) -> Result<PathBuf, String> {
     let url = info.asset_url.clone().ok_or("nessun installer per questo sistema in questa versione")?;
+    if !trusted_asset_url(&url) {
+        return Err("l'indirizzo dell'installer non è su github.com (https): download rifiutato".into());
+    }
     let dir = std::env::temp_dir().join("LightScio-update");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name: String = info.asset_name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
     let path = dir.join(if name.is_empty() { "LightScio-update".to_string() } else { name });
-    let done = download_file(&url, &path, info.asset_size, &progress)?;
-    if done < 1024 {
-        return Err("file scaricato non valido".into());
+    let result = download_file(&url, &path, info.asset_size, &progress).and_then(|done| {
+        if done < 1024 || (info.asset_size > 0 && done != info.asset_size) {
+            Err("file scaricato non valido o incompleto".to_string())
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(e) = result {
+        // never leave a partial installer behind
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
     }
     Ok(path)
 }
@@ -250,5 +274,19 @@ mod tests {
         assert!(!is_newer("0.1.0-beta", "0.1.0"));
         assert_eq!(normalize_repo("https://github.com/thomasborgogno/LightScio"), "thomasborgogno/LightScio");
         assert_eq!(normalize_repo("thomasborgogno/LightScio/"), "thomasborgogno/LightScio");
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::trusted_asset_url;
+
+    #[test]
+    fn installer_urls_must_be_github_https() {
+        assert!(trusted_asset_url("https://github.com/thomasborgogno/LightScio/releases/download/v1/x.exe"));
+        assert!(!trusted_asset_url("http://github.com/x/y/releases/download/v1/x.exe"));
+        assert!(!trusted_asset_url("https://github.com.evil.example/x.exe"));
+        assert!(!trusted_asset_url("https://evil.example/github.com/x.exe"));
+        assert!(!trusted_asset_url("https://github.com@evil.example/x.exe"));
     }
 }

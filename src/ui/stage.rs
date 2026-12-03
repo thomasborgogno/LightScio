@@ -2,8 +2,7 @@
 //! top-down plan where fixtures are placed by dragging.
 
 use crate::engine::FxState;
-#[allow(unused_imports)]
-use crate::i18n::{t, ts};
+use crate::i18n::ts;
 use crate::model::*;
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 
@@ -164,8 +163,8 @@ pub fn draw_perspective(
         for (f, s) in project.fixtures.iter().zip(states) {
             if project.group_kind(f.group) == GroupKind::FrontWash {
                 let v = visible_dim(s, time);
-                for i in 0..3 {
-                    c[i] += s.rgb[i] * v;
+                for (acc, v_rgb) in c.iter_mut().zip(s.rgb) {
+                    *acc += v_rgb * v;
                 }
                 n += 1.0;
             }
@@ -406,6 +405,7 @@ pub enum PlanDrag {
 
 /// Top-down plan. Fixtures can be selected (Ctrl/Shift = add, drag on empty
 /// space = box selection) and dragged together. Returns true if something moved.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_plan(
     ui: &mut egui::Ui,
     size: egui::Vec2,

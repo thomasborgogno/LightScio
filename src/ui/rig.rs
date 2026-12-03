@@ -1,15 +1,13 @@
-//! "Fari e palco" tab: fixture catalog (generic, favourites, local library, Open Fixture Library),
-//! custom fixtures, patch, placement and multi-selection editing.
+//! "Fari e palco" tab: the stage (patch, 2D plan, 2.5D view), the list of lights with
+//! their properties and groups, adding lights and giving them another model.
+//! The catalog on the left is in `catalog.rs`.
 
 use crate::app::*;
-#[allow(unused_imports)]
 use crate::i18n::{t, ts};
 use crate::model::*;
-use crate::stage;
+use crate::ui::stage;
 use egui::{vec2, Color32, RichText};
 use std::time::Instant;
-
-const MAX_RESULTS: usize = 200;
 
 /// "Replace with the model picked in the catalog" button, shown when that model
 /// differs from the current one (`current`: the model when all selected share it).
@@ -24,25 +22,6 @@ fn replace_button(ui: &mut egui::Ui, picked: Option<&FixtureDef>, current: Optio
 }
 
 impl App {
-    fn all_defs(&self) -> Vec<FixtureDef> {
-        let mut v = self.project.custom_defs.clone();
-        for f in &self.favorites {
-            if !v.iter().any(|d| d.id == f.id) {
-                v.push(f.clone());
-            }
-        }
-        v.extend(self.catalog.iter().cloned());
-        v
-    }
-
-    /// The fixture model currently picked in the catalog (generic, favourite or library).
-    fn picked_def(&mut self) -> Option<FixtureDef> {
-        if let Some((path, mode)) = self.ofl_pick.clone() {
-            let entry = self.ofl_cache.entry(path.clone()).or_insert_with(|| crate::ofl::load(&path));
-            return entry.as_ref().ok().and_then(|v| v.get(mode).or(v.first()).cloned());
-        }
-        self.all_defs().into_iter().find(|d| d.id == self.catalog_pick)
-    }
 
     pub fn select_fixture(&mut self, id: u32, additive: bool) {
         if additive {
@@ -73,20 +52,43 @@ impl App {
         }
     }
 
-    /// Models coming from favourites / the library are copied into the project
-    /// (a newer version of a model already there replaces it).
-    fn store_def(&mut self, def: &FixtureDef) {
+    /// Put a model into the project (a different version of one already there
+    /// replaces it for every light using it) and optionally give it to `retarget`.
+    /// The channels set by hand (scenes and "Canali" panel) follow the channels
+    /// of the new model.
+    pub fn install_def(&mut self, def: &FixtureDef, retarget: &[u32]) {
+        let changed = self.project.custom_defs.iter().any(|d| d.id == def.id && d != def);
+        let old: Vec<(u32, FixtureDef)> = self
+            .project
+            .fixtures
+            .iter()
+            .filter(|f| retarget.contains(&f.id) || (changed && f.def_id == def.id))
+            .filter_map(|f| Some((f.id, self.project.def(&self.catalog, &f.def_id)?.clone())))
+            .collect();
         if !self.catalog.iter().any(|d| d.id == def.id) {
-            if let Some(x) = self.project.custom_defs.iter_mut().find(|d| d.id == def.id) {
-                *x = def.clone();
-            } else {
-                self.project.custom_defs.push(def.clone());
+            match self.project.custom_defs.iter_mut().find(|d| d.id == def.id) {
+                Some(x) => *x = def.clone(),
+                None => self.project.custom_defs.push(def.clone()),
+            }
+        }
+        for f in self.project.fixtures.iter_mut().filter(|f| retarget.contains(&f.id)) {
+            f.def_id = def.id.clone();
+        }
+        self.project.remap_fixture_channels(&old, def);
+        let values = std::mem::take(&mut self.manual.values);
+        for ((id, ch), v) in values {
+            let to = match old.iter().find(|o| o.0 == id) {
+                Some((_, od)) => channel_map(od, def).get(ch).copied().flatten(),
+                None => Some(ch),
+            };
+            if let Some(ch) = to {
+                self.manual.values.insert((id, ch), v);
             }
         }
     }
 
-    fn add_fixtures(&mut self, def: FixtureDef, count: u32) {
-        self.store_def(&def);
+    pub fn add_fixtures(&mut self, def: FixtureDef, count: u32) {
+        self.install_def(&def, &[]);
         let n = count.max(1) as usize;
         let mut addr = self.project.next_address(&self.catalog);
         let existing = self.project.fixtures.iter().filter(|f| f.def_id == def.id).count();
@@ -117,33 +119,9 @@ impl App {
         self.status = crate::i18n::t(&format!("Aggiunti {n} × {}", def.name));
     }
 
-    /// Give fixtures another model (e.g. the complete one just imported): the
-    /// channels set by hand (scenes and "Canali" panel) follow the new channels.
+    /// Give fixtures another model (e.g. the complete one just imported).
     fn replace_model(&mut self, ids: &[u32], def: FixtureDef) {
-        // a newer version of a model in the project changes every light using it
-        let changed_in_place = self.project.custom_defs.iter().any(|d| d.id == def.id && *d != def);
-        let old: Vec<(u32, FixtureDef)> = self
-            .project
-            .fixtures
-            .iter()
-            .filter(|f| ids.contains(&f.id) || (changed_in_place && f.def_id == def.id))
-            .filter_map(|f| Some((f.id, self.project.def(&self.catalog, &f.def_id)?.clone())))
-            .collect();
-        self.store_def(&def);
-        for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
-            f.def_id = def.id.clone();
-        }
-        self.project.remap_fixture_channels(&old, &def);
-        let values = std::mem::take(&mut self.manual.values);
-        for ((id, ch), v) in values {
-            let to = match old.iter().find(|o| o.0 == id) {
-                Some((_, od)) => channel_map(od, &def).get(ch).copied().flatten(),
-                None => Some(ch),
-            };
-            if let Some(ch) = to {
-                self.manual.values.insert((id, ch), v);
-            }
-        }
+        self.install_def(&def, ids);
         let mut msg = t(&format!("{} fari ora sono «{}»", ids.len(), def.name));
         if !self.conflicts().is_empty() {
             msg.push_str(ts(" — attenzione: alcuni indirizzi DMX ora si sovrappongono (usa «Indirizzi in sequenza» o «Ripatch automatico»)"));
@@ -173,271 +151,6 @@ impl App {
             }
         }
         out
-    }
-
-    fn catalog_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading(ts("Catalogo fari"));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(ts("🔍 Cerca marca o modello…")).desired_width(260.0));
-            if !self.search.is_empty() && ui.small_button("×").clicked() {
-                self.search.clear();
-            }
-        });
-        let q = self.search.trim().to_lowercase();
-        let words: Vec<&str> = q.split_whitespace().collect();
-        let matches = |text: &str| {
-            let t = text.to_lowercase();
-            words.iter().all(|w| t.contains(w))
-        };
-        let mut pick_def: Option<String> = None;
-        let mut pick_ofl: Option<std::path::PathBuf> = None;
-        let mut import_local = false;
-        egui::ScrollArea::vertical().max_height(ui.available_height() * 0.5).id_salt("cat_list").auto_shrink([false, false]).show(ui, |ui| {
-            let fav_ids: Vec<String> = self.favorites.iter().map(|f| f.id.clone()).collect();
-            let favs: Vec<&FixtureDef> = self.favorites.iter().filter(|d| matches(&d.name)).collect();
-            if !favs.is_empty() {
-                ui.label(RichText::new(ts("★ Preferiti")).strong().color(Color32::from_rgb(255, 210, 80)));
-                for d in favs {
-                    let sel = self.ofl_pick.is_none() && self.catalog_pick == d.id;
-                    if ui.selectable_label(sel, crate::i18n::t(&format!("★ {} · {} can.", d.name, d.channels.len()))).clicked() {
-                        pick_def = Some(d.id.clone());
-                    }
-                }
-            }
-            let mine: Vec<&FixtureDef> =
-                self.project.custom_defs.iter().filter(|d| !fav_ids.contains(&d.id) && matches(&d.name)).collect();
-            if !mine.is_empty() {
-                ui.label(RichText::new(ts("Nel progetto")).strong().color(Color32::from_rgb(255, 200, 100)));
-                for d in mine {
-                    let sel = self.ofl_pick.is_none() && self.catalog_pick == d.id;
-                    if ui.selectable_label(sel, crate::i18n::t(&format!("{} · {} can.", d.name, d.channels.len()))).clicked() {
-                        pick_def = Some(d.id.clone());
-                    }
-                }
-            }
-            // fixtures imported by the user: always listed (few of them)
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(ts("📁 Libreria locale")).strong().color(Color32::from_rgb(140, 210, 160)));
-                if ui
-                    .small_button(ts("📥 Importa…"))
-                    .on_hover_text(ts("Importa fixture in formato Open Fixture Library (.json, anche quelle create con l'editor del sito): vengono copiate nella libreria locale del programma"))
-                    .clicked()
-                {
-                    import_local = true;
-                }
-            });
-            let local: Vec<&crate::ofl::OflEntry> = self.local_lib.iter().filter(|e| words.iter().all(|w| e.key.contains(w))).collect();
-            if self.local_lib.is_empty() {
-                ui.label(RichText::new(ts("Nessuna fixture importata.")).size(11.0).color(Color32::GRAY));
-            }
-            for e in local {
-                let sel = self.ofl_pick.as_ref().map(|(p, _)| p == &e.path).unwrap_or(false);
-                if ui.selectable_label(sel, format!("{} — {}  ({})", e.manufacturer, e.model, e.kind)).clicked() {
-                    pick_ofl = Some(e.path.clone());
-                }
-            }
-            for kind in FixtureKind::ALL {
-                let items: Vec<&FixtureDef> =
-                    self.catalog.iter().filter(|d| d.kind == kind && (matches(&d.name) || matches(kind.label()))).collect();
-                if items.is_empty() {
-                    continue;
-                }
-                ui.label(RichText::new(crate::i18n::t(&format!("Generici · {}", kind.label()))).strong().color(Color32::from_rgb(200, 170, 110)));
-                for d in items {
-                    let sel = self.ofl_pick.is_none() && self.catalog_pick == d.id;
-                    if ui.selectable_label(sel, crate::i18n::t(&format!("{} · {} can.", d.name, d.channels.len()))).clicked() {
-                        pick_def = Some(d.id.clone());
-                    }
-                }
-            }
-            ui.separator();
-            if self.ofl.is_empty() {
-                if let Some(b) = self.ofl_busy {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(ts(b));
-                    });
-                } else {
-                    ui.label(RichText::new(ts("Libreria fixture non ancora scaricata: vedi «Libreria fixture» qui sotto.")).color(Color32::GRAY));
-                }
-            } else if words.is_empty() {
-                ui.label(RichText::new(crate::i18n::t(&format!("Libreria fixture: {} modelli. Scrivi nella ricerca per trovarli.", self.ofl.len()))).color(Color32::GRAY));
-            } else {
-                let found: Vec<&crate::ofl::OflEntry> = self.ofl.iter().filter(|e| words.iter().all(|w| e.key.contains(w))).collect();
-                ui.label(RichText::new(crate::i18n::t(&format!("Libreria fixture · {} risultati", found.len()))).strong().color(Color32::from_rgb(120, 190, 255)));
-                for e in found.iter().take(MAX_RESULTS) {
-                    let sel = self.ofl_pick.as_ref().map(|(p, _)| p == &e.path).unwrap_or(false);
-                    if ui.selectable_label(sel, format!("{} — {}  ({})", e.manufacturer, e.model, e.kind)).clicked() {
-                        pick_ofl = Some(e.path.clone());
-                    }
-                }
-                if found.len() > MAX_RESULTS {
-                    ui.label(RichText::new(crate::i18n::t(&format!("…e altri {}: affina la ricerca", found.len() - MAX_RESULTS))).color(Color32::GRAY));
-                }
-            }
-        });
-        if let Some(id) = pick_def {
-            self.catalog_pick = id;
-            self.ofl_pick = None;
-        }
-        if let Some(p) = pick_ofl {
-            self.ofl_pick = Some((p, 0));
-        }
-        if import_local {
-            self.pick_local_import();
-        }
-        ui.separator();
-
-        // details of the picked model
-        if let Some((path, mode)) = self.ofl_pick.clone() {
-            let res = self.ofl_cache.entry(path.clone()).or_insert_with(|| crate::ofl::load(&path)).clone();
-            match res {
-                Ok(modes) if modes.len() > 1 => {
-                    let mut m = mode.min(modes.len() - 1);
-                    egui::ComboBox::from_id_salt("ofl_mode")
-                        .width(280.0)
-                        .selected_text(crate::i18n::t(&format!("Modo: {} ({} can.)", modes[m].name.rsplit("— ").next().unwrap_or(""), modes[m].channels.len())))
-                        .show_ui(ui, |ui| {
-                            for (i, d) in modes.iter().enumerate() {
-                                ui.selectable_value(&mut m, i, crate::i18n::t(&format!("{} ({} canali)", d.name.rsplit("— ").next().unwrap_or(""), d.channels.len())));
-                            }
-                        });
-                    self.ofl_pick = Some((path, m));
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    ui.label(RichText::new(crate::i18n::t(&format!("Impossibile leggere il file: {e}"))).color(Color32::from_rgb(255, 140, 80)));
-                }
-            }
-        }
-        if let Some(d) = self.picked_def() {
-            ui.label(RichText::new(&d.name).strong());
-            ui.label(RichText::new(format!("{} · {}", d.kind.label(), d.capabilities())).size(11.0));
-            egui::ScrollArea::vertical().max_height(200.0).id_salt("ch_list").show(ui, |ui| crate::ui_fixture_info::channels_ui(ui, "cat_ch", &d));
-            ui.horizontal(|ui| {
-                ui.label(ts("Quanti"));
-                ui.add(egui::DragValue::new(&mut self.add_count).range(1..=24));
-                if ui.button(RichText::new(ts("➕ Aggiungi al palco")).strong()).clicked() {
-                    self.add_fixtures(d.clone(), self.add_count);
-                }
-            });
-            ui.horizontal(|ui| {
-                let is_fav = self.favorites.iter().any(|f| f.id == d.id);
-                let star = if is_fav { ts("★ Togli dai preferiti") } else { ts("☆ Aggiungi ai preferiti") };
-                if ui.button(star).clicked() {
-                    if is_fav {
-                        self.favorites.retain(|f| f.id != d.id);
-                    } else {
-                        self.favorites.push(d.clone());
-                    }
-                }
-                if ui.button(ts("ℹ Scheda")).on_hover_text(ts("Dati del faro: dimensioni, peso, potenza, canali, ruote, link")).clicked() {
-                    self.info_def = Some(d.clone());
-                }
-                if ui.button(ts("✏ Duplica e modifica")).clicked() {
-                    let mut nd = d.clone();
-                    nd.custom = true;
-                    nd.id = String::new();
-                    nd.name = crate::i18n::t(&format!("{} (mio)", d.name));
-                    self.edit_def = Some(nd);
-                }
-                if d.custom && self.project.custom_defs.iter().any(|x| x.id == d.id) {
-                    let used = self.project.fixtures.iter().any(|f| f.def_id == d.id);
-                    if ui.add_enabled(!used, egui::Button::new("🗑")).on_hover_text(ts("Togli il modello dal progetto (solo se non usato)")).clicked() {
-                        self.project.custom_defs.retain(|x| x.id != d.id);
-                    }
-                }
-            });
-            let local = self.ofl_pick.as_ref().map(|p| p.0.clone()).filter(|p| crate::ofl::is_local(p));
-            if let Some(path) = local {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(ts("📁 Dalla libreria locale")).size(11.0).color(Color32::from_rgb(140, 210, 160)));
-                    if ui
-                        .small_button(ts("🗑 Togli dalla libreria locale"))
-                        .on_hover_text(ts("Cancella la fixture importata. I fari già sul palco restano: il loro modello è salvato nel progetto."))
-                        .clicked()
-                    {
-                        match crate::ofl::remove_local(&path) {
-                            Ok(()) => {
-                                self.ofl_cache.remove(&path);
-                                self.ofl_pick = None;
-                                self.local_lib = crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default();
-                                self.status = t(&format!("«{}» tolta dalla libreria locale", d.name));
-                            }
-                            Err(e) => self.status = t(&format!("Impossibile togliere la fixture: {}", e)),
-                        }
-                    }
-                });
-            }
-            if !self.sel_set.is_empty() {
-                ui.label(RichText::new(ts("Per dare questo modello ai fari selezionati sul palco usa «🔁 Sostituisci modello» nel pannello a destra.")).size(10.5).color(Color32::GRAY));
-            }
-        }
-        ui.separator();
-        if ui.button(ts("✏ Nuovo faro personalizzato…")).clicked() {
-            self.edit_def = Some(FixtureDef {
-                id: String::new(),
-                name: ts("Il mio faro").into(),
-                kind: FixtureKind::Par,
-                channels: vec![
-                    ch(ts("Dimmer"), ChannelKind::Dimmer, 0),
-                    ch(ts("Rosso"), ChannelKind::Red, 0),
-                    ch(ts("Verde"), ChannelKind::Green, 0),
-                    ch(ts("Blu"), ChannelKind::Blue, 0),
-                ],
-                pan_range: 540.0,
-                tilt_range: 270.0,
-                color_wheel: vec![],
-                beam_angle: 25.0,
-                shutter_open: 255,
-                shutter_closed: 0,
-                strobe_min: 10,
-                strobe_max: 250,
-                custom: true,
-                wheels: vec![],
-        info: None,
-            });
-        }
-        let open_lib = self.ofl_info.is_none() && self.ofl_rx.is_none();
-        egui::CollapsingHeader::new(ts("Libreria fixture")).id_salt("ofl_lib").default_open(open_lib).show(ui, |ui| self.ofl_panel(ui));
-    }
-
-    /// Version, download and update of the Open Fixture Library.
-    fn ofl_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(RichText::new(ts("Modelli dalla ")).size(11.0).color(Color32::GRAY));
-            ui.hyperlink_to(RichText::new("Open Fixture Library").size(11.0), crate::ofl::SITE);
-            ui.label(RichText::new(ts(", scaricati da Internet e aggiornati dall'app.")).size(11.0).color(Color32::GRAY));
-        });
-        match &self.ofl_info {
-            Some(i) => {
-                ui.label(RichText::new(crate::i18n::t(&format!("Versione del {} ({}) · {} modelli", i.day(), i.short(), self.ofl.len()))).size(11.5));
-            }
-            None => {
-                ui.label(RichText::new(ts("Non ancora scaricata (circa 4 MB).")).size(11.5));
-            }
-        }
-        if let Some(b) = self.ofl_busy {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(RichText::new(ts(b)).size(11.0));
-            });
-            if b.starts_with("Scarico") {
-                let p = self.ofl_progress.lock().map(|p| *p).unwrap_or(0.0);
-                ui.add(egui::ProgressBar::new(p).desired_width(220.0).show_percentage());
-            }
-        } else if let Some(e) = &self.ofl_error {
-            ui.label(RichText::new(crate::i18n::t(&format!("Aggiornamento non riuscito: {e}"))).size(11.0).color(Color32::from_rgb(255, 140, 80)));
-        }
-        ui.horizontal(|ui| {
-            let busy = self.ofl_rx.is_some();
-            let label = if self.ofl_info.is_none() { ts("⬇ Scarica libreria") } else { ts("⟳ Controlla aggiornamenti") };
-            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
-                self.start_ofl(crate::ofl::Update::Now, true);
-            }
-        });
-        ui.checkbox(&mut self.prefs.ofl_auto, ts("Aggiorna automaticamente (controllo una volta al giorno)"));
     }
 
     pub fn ui_rig(&mut self, ctx: &egui::Context) {
@@ -490,7 +203,7 @@ impl App {
                     let mut sel = self.sel_fixture;
                     let mut set = std::mem::take(&mut self.sel_set);
                     let mut drag = self.patch_drag.take();
-                    if crate::patch::draw_patch(ui, vec2(avail.x, avail.y - 24.0), &mut self.project, &self.catalog, &uni, &mut sel, &mut set, &mut drag) {
+                    if crate::ui::patch::draw_patch(ui, vec2(avail.x, avail.y - 24.0), &mut self.project, &self.catalog, &uni, &mut sel, &mut set, &mut drag) {
                         self.status = ts("Indirizzi DMX aggiornati").into();
                     }
                     self.sel_fixture = sel;
@@ -513,7 +226,7 @@ impl App {
                 }
             }
             let hint = match self.stage_mode {
-                StageMode::Patch => crate::patch::summary(&self.project, &self.catalog, &self.patch_drag),
+                StageMode::Patch => crate::ui::patch::summary(&self.project, &self.catalog, &self.patch_drag),
                 StageMode::Perspective if self.show_positions => {
                     ts("Clic su un faro: selezionalo (Ctrl/Maiusc: aggiungi) · clic sul pavimento o sul fondale: le teste selezionate della posizione puntano lì (se nessuna è selezionata, tutte).").to_string()
                 }
@@ -817,7 +530,7 @@ impl App {
             self.duplicate_selected();
         }
         if delete {
-            self.project.fixtures.remove(idx);
+            self.project.remove_fixtures(&[id].into_iter().collect());
             self.sel_fixture = None;
             self.sel_set.clear();
         }
@@ -991,249 +704,12 @@ impl App {
             self.duplicate_selected();
         }
         if del {
-            self.project.fixtures.retain(|f| !ids.contains(&f.id));
+            self.project.remove_fixtures(&ids);
             self.sel_set.clear();
             self.sel_fixture = None;
         } else if let (true, Some(d)) = (replace, picked) {
             let list: Vec<u32> = ids.iter().copied().collect();
             self.replace_model(&list, d);
-        }
-    }
-
-    fn def_editor(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.edit_def.take() else { return };
-        let mut open = true;
-        let mut save = false;
-        let mut cancel = false;
-        egui::Window::new(ts("Faro personalizzato")).open(&mut open).default_width(520.0).resizable(true).show(ctx, |ui| {
-            egui::Grid::new("def_head").num_columns(2).show(ui, |ui| {
-                ui.label(ts("Nome modello"));
-                ui.text_edit_singleline(&mut d.name);
-                ui.end_row();
-                ui.label(ts("Tipo"));
-                egui::ComboBox::from_id_salt("def_kind").selected_text(d.kind.label()).show_ui(ui, |ui| {
-                    for k in FixtureKind::ALL {
-                        ui.selectable_value(&mut d.kind, k, k.label());
-                    }
-                });
-                ui.end_row();
-                ui.label(ts("Apertura fascio"));
-                ui.add(egui::Slider::new(&mut d.beam_angle, 2.0..=70.0).suffix("°"));
-                ui.end_row();
-                if d.kind.is_moving() {
-                    ui.label(ts("Escursione pan / tilt"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut d.pan_range).range(90.0..=720.0).suffix("°"));
-                        ui.add(egui::DragValue::new(&mut d.tilt_range).range(90.0..=360.0).suffix("°"));
-                    });
-                    ui.end_row();
-                }
-                if d.has(ChannelKind::Shutter) || d.has(ChannelKind::Strobe) {
-                    ui.label(ts("Shutter aperto / chiuso"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut d.shutter_open));
-                        ui.add(egui::DragValue::new(&mut d.shutter_closed));
-                    });
-                    ui.end_row();
-                    ui.label(ts("Strobo lento → veloce"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut d.strobe_min));
-                        ui.add(egui::DragValue::new(&mut d.strobe_max));
-                    });
-                    ui.end_row();
-                }
-            });
-            ui.separator();
-            ui.label(RichText::new(ts("Canali DMX (nell'ordine del manuale del faro)")).strong());
-            let mut remove = None;
-            let mut swap = None;
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                egui::Grid::new("def_ch").num_columns(5).striped(true).show(ui, |ui| {
-                    let n = d.channels.len();
-                    for (i, c) in d.channels.iter_mut().enumerate() {
-                        ui.label(format!("{}", i + 1));
-                        ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(130.0));
-                        egui::ComboBox::from_id_salt(("chk", i)).width(150.0).selected_text(c.kind.label()).show_ui(ui, |ui| {
-                            for k in ChannelKind::ALL {
-                                ui.selectable_value(&mut c.kind, k, k.label());
-                            }
-                        });
-                        ui.add(egui::DragValue::new(&mut c.default)).on_hover_text(ts("Valore di riposo / fisso"));
-                        ui.horizontal(|ui| {
-                            if i > 0 && ui.small_button("↑").clicked() {
-                                swap = Some((i, i - 1));
-                            }
-                            if i + 1 < n && ui.small_button("↓").clicked() {
-                                swap = Some((i, i + 1));
-                            }
-                            if ui.small_button("×").clicked() {
-                                remove = Some(i);
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
-            });
-            if let Some((a, b)) = swap {
-                d.channels.swap(a, b);
-            }
-            if let Some(i) = remove {
-                d.channels.remove(i);
-            }
-            if ui.button(ts("+ Aggiungi canale")).clicked() {
-                d.channels.push(ch(&crate::i18n::t(&format!("Canale {}", d.channels.len() + 1)), ChannelKind::Other, 0));
-            }
-            if d.has(ChannelKind::ColorWheel) {
-                ui.separator();
-                ui.label(RichText::new(ts("Ruota colori: valore DMX → colore")).strong());
-                let mut rm = None;
-                ui.horizontal_wrapped(|ui| {
-                    for (i, s) in d.color_wheel.iter_mut().enumerate() {
-                        ui.add(egui::DragValue::new(&mut s.value));
-                        ui.color_edit_button_srgb(&mut s.color);
-                        if ui.small_button("×").clicked() {
-                            rm = Some(i);
-                        }
-                        ui.add_space(6.0);
-                    }
-                });
-                if let Some(i) = rm {
-                    d.color_wheel.remove(i);
-                }
-                if ui.button(ts("+ Colore")).clicked() {
-                    let v = d.color_wheel.last().map(|s| s.value.saturating_add(10)).unwrap_or(0);
-                    d.color_wheel.push(ColorSlot { value: v, color: [255, 255, 255] });
-                }
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(RichText::new(ts("💾 Salva modello")).strong()).clicked() {
-                    save = true;
-                }
-                if ui.button(ts("Annulla")).clicked() {
-                    cancel = true;
-                }
-            });
-        });
-        if save {
-            d.custom = true;
-            if d.id.is_empty() {
-                d.id = format!("custom-{}-{}", self.project.custom_defs.len() + 1, d.name.len());
-                while self.project.custom_defs.iter().any(|x| x.id == d.id) {
-                    d.id.push('x');
-                }
-            }
-            // channels set by hand in the scenes follow the edited channel list
-            if let Some(old) = self.project.custom_defs.iter().find(|x| x.id == d.id).cloned() {
-                let olds: Vec<(u32, FixtureDef)> = self.project.fixtures.iter().filter(|f| f.def_id == d.id).map(|f| (f.id, old.clone())).collect();
-                self.project.remap_fixture_channels(&olds, &d);
-            }
-            if let Some(x) = self.project.custom_defs.iter_mut().find(|x| x.id == d.id) {
-                *x = d.clone();
-            } else {
-                self.project.custom_defs.push(d.clone());
-            }
-            if let Some(f) = self.favorites.iter_mut().find(|x| x.id == d.id) {
-                *f = d.clone();
-            }
-            self.catalog_pick = d.id.clone();
-            self.ofl_pick = None;
-            self.status = crate::i18n::t(&format!("Modello «{}» salvato nel progetto", d.name));
-            return;
-        }
-        if open && !cancel {
-            self.edit_def = Some(d);
-        }
-    }
-}
-
-impl App {
-    /// Choose OFL fixture files to copy into the local library.
-    pub fn pick_local_import(&mut self) {
-        let Some(files) = rfd::FileDialog::new().add_filter(ts("Fixture Open Fixture Library"), &["json"]).pick_files() else { return };
-        let items: Vec<crate::ofl::ImportItem> = files.iter().flat_map(|p| crate::ofl::read_import(p)).collect();
-        if !items.is_empty() {
-            self.local_import = Some(items);
-        }
-    }
-
-    /// Confirm the import: manufacturer of each fixture, what is not valid.
-    pub fn ui_local_import(&mut self, ctx: &egui::Context) {
-        let Some(mut items) = self.local_import.take() else { return };
-        let mut open = true;
-        let mut go = false;
-        let mut cancel = false;
-        egui::Window::new(ts("Importa fixture nella libreria locale")).open(&mut open).default_width(620.0).collapsible(false).show(ctx, |ui| {
-            ui.label(ts("Le fixture vengono copiate nella libreria locale del programma e restano disponibili in tutti i progetti, nel catalogo sotto «📁 Libreria locale»."));
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                egui::Grid::new("local_import").num_columns(4).striped(true).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("");
-                    ui.label(RichText::new(ts("Faro")).strong());
-                    ui.label(RichText::new(ts("Marca")).strong());
-                    ui.label(RichText::new(ts("Esito")).strong());
-                    ui.end_row();
-                    for it in items.iter_mut() {
-                        ui.add_enabled(it.check.is_ok(), egui::Checkbox::without_text(&mut it.import));
-                        ui.label(&it.name).on_hover_text(&it.source);
-                        if it.check.is_ok() {
-                            ui.add(egui::TextEdit::singleline(&mut it.manufacturer).hint_text(ts("marca")).desired_width(150.0));
-                        } else {
-                            ui.label("");
-                        }
-                        match &it.check {
-                            Ok(n) => {
-                                let again = crate::ofl::local_file(it).map(|p| p.is_file()).unwrap_or(false);
-                                let mut txt = t(&format!("{} modi DMX", n));
-                                if again {
-                                    txt.push_str(ts(" · sostituisce quella già importata"));
-                                }
-                                ui.label(RichText::new(txt).color(Color32::from_rgb(120, 220, 140)));
-                            }
-                            Err(e) => {
-                                ui.label(RichText::new(t(e)).color(Color32::from_rgb(255, 140, 80)));
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-            });
-            ui.separator();
-            let n = items.iter().filter(|x| x.import && x.check.is_ok()).count();
-            ui.horizontal(|ui| {
-                go = ui.add_enabled(n > 0, egui::Button::new(RichText::new(t(&format!("📥 Importa {} fixture", n))).strong())).clicked();
-                cancel = ui.button(ts("Annulla")).clicked();
-            });
-        });
-        if go {
-            let mut done = 0;
-            let mut errors = vec![];
-            let mut last = None;
-            for it in items.iter().filter(|x| x.import && x.check.is_ok()) {
-                match crate::ofl::import_local(it) {
-                    Ok(p) => {
-                        self.ofl_cache.remove(&p);
-                        last = Some(p);
-                        done += 1;
-                    }
-                    Err(e) => errors.push(format!("{}: {}", it.name, e)),
-                }
-            }
-            self.local_lib = crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default();
-            if let Some(p) = last {
-                // ready in the catalog: add it to the stage or give it to the selected lights
-                self.ofl_pick = Some((p, 0));
-                self.search.clear();
-            }
-            self.status = if errors.is_empty() {
-                t(&format!("Importate {} fixture nella libreria locale: scegline una nel catalogo per aggiungerla al palco o per sostituire il modello dei fari selezionati.", done))
-            } else {
-                t(&format!("Importate {} fixture; errori: {}", done, errors.join("; ")))
-            };
-            return;
-        }
-        if open && !cancel {
-            self.local_import = Some(items);
         }
     }
 }

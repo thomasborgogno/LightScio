@@ -33,7 +33,7 @@ pub fn current() -> Option<PathBuf> {
         let value = line.split("REG_SZ").nth(1)?.trim().to_string();
         // value: "C:\...\lightscio.exe" "C:\...\show.luci"
         let parts: Vec<&str> = value.split('"').filter(|s| !s.trim().is_empty()).collect();
-        return parts.get(1).map(PathBuf::from);
+        parts.get(1).map(PathBuf::from)
     }
     #[cfg(target_os = "macos")]
     {
@@ -58,7 +58,7 @@ pub fn enable(show: &Path) -> Result<(), String> {
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -107,7 +107,7 @@ pub fn disable() -> Result<(), String> {
                 return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
             }
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {

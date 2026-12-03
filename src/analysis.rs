@@ -1,6 +1,9 @@
 //! Audio decoding and music analysis: tempo, downbeats, song sections,
 //! intensity, drum hits, accents (stacchi) and stops.
 
+// The DSP loops index several parallel arrays at once: plain indices read closest to the maths.
+#![allow(clippy::needless_range_loop)]
+
 use crate::model::*;
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::sync::{Arc, Mutex};
@@ -176,7 +179,8 @@ pub fn features(mono_sr: u32, mono: &[f32], role: TrackRole) -> Feat {
             let m = buf[k].norm() / FFT_N as f32;
             let e = m * m;
             let lm = (1.0 + 1000.0 * m).ln();
-            let d = (lm - prev[k]).max(0.0);
+            // the first frame has no previous spectrum: it is not an onset
+            let d = if fr == 0 { 0.0 } else { (lm - prev[k]).max(0.0) };
             prev[k] = lm;
             fl += d;
             if k < lo_end {
@@ -348,7 +352,8 @@ fn estimate_tempo(o: &[f32], fps: f64) -> (f64, f64) {
         x += 0.02;
     }
     let mut bpm = bb.1;
-    if (bpm - bpm.round()).abs() < 0.25 {
+    // a steady click track or sequencer gives integer tempos; do not bend real ones (100.2 BPM)
+    if (bpm - bpm.round()).abs() < 0.06 {
         bpm = bpm.round();
     }
     // precise phase scan
@@ -982,7 +987,7 @@ pub fn load_song(tracks: &[TrackInfo], analyze_it: bool, bpb: u32, progress: &Pr
         let dur = d.left.len() as f64 / d.sr as f64;
         max_dur = max_dur.max(dur);
         {
-            let win = ((d.sr as f64 / crate::lanes::PEAK_FPS) as usize).max(1);
+            let win = ((d.sr as f64 / crate::ui::lanes::PEAK_FPS) as usize).max(1);
             let pk: Vec<f32> = d
                 .left
                 .chunks(win)

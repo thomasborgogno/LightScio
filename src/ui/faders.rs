@@ -5,7 +5,6 @@
 //! scene and win over what the scene gives to the light's group.
 
 use crate::app::*;
-#[allow(unused_imports)]
 use crate::i18n::{t, ts};
 use crate::model::*;
 use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind};
@@ -165,7 +164,7 @@ impl App {
         let uni = match (&cue, view) {
             // the scene alone (without the live programmer), at a moment inside it
             (Some(_), Some((t, _))) => {
-                let frame = crate::engine::render_frame(&crate::engine::RenderInput { project: &self.project, catalog: &self.catalog, song: self.cur_song(), t, blackout: false, identify: None });
+                let frame = crate::engine::render_frame(&crate::engine::RenderInput { project: &self.project, catalog: &self.catalog, song: self.cur_song(), t, blackout: false, identify: None, master: 1.0 });
                 crate::engine::frame_universe(&self.project, &self.catalog, &frame)
             }
             _ => self.shared.lock().map(|s| s.universe).unwrap_or([0; 512]),

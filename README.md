@@ -12,14 +12,20 @@ LightSciò is a desktop app for Windows and macOS, written in Rust with [egui](h
 
 ## How it works
 
-1. **Lights and stage** — pick your fixtures from a built-in set of generic profiles or from the Open Fixture Library, downloaded and kept up to date automatically (search, favourites), or define custom fixtures channel by channel. Place them on a top-down stage plan (multi-selection, box selection, align / distribute / mirror), patch DMX addresses, and see the rig in a 2.5D view from the audience.
+1. **Lights and stage** — pick your fixtures from a built-in set of generic profiles, from the Open Fixture Library (downloaded and kept up to date automatically; search, favourites) or from your own **local library**, and define custom fixtures channel by channel. Place them on a top-down stage plan (multi-selection, box selection, align / distribute / mirror), patch DMX addresses (a drag-and-drop view of the 512 channels is included), and see the rig in a 2.5D view from the audience.
+   - **Local library:** *Importa…* copies fixtures in Open Fixture Library JSON format (a single fixture file, or an OFL export with several) into a folder of the program, available to every project.
+   - **Replace the model of lights already on stage** (e.g. once you have the complete fixture file): the show stays the same, and the channels set by hand in the scenes move to the equivalent channels of the new model.
+   - **Custom groups:** the lights are programmed by group. The eight default groups can be renamed and you can create your own (e.g. *Wash dietro* and *Spot dietro*); every group has a *type* that tells the automatic generators and the hits how to use it.
+   - **Moving-head positions (🎯):** named positions valid for the whole show ("Singer", "Guitarist", an "X" in the air…). Click on the 2.5D stage to aim the selected heads (floor point at a chosen height, or the backdrop), then fine-tune pan and tilt by hand. Scenes recall a position per group; the automatic generators never use them.
+   - **Channels (🎚):** one fader per DMX channel of the selected lights, with flash buttons (live programmer).
 2. **Songs and analysis** — load the separate stems of each song (MP3, WAV, FLAC, OGG). LightSciò analyses them:
    - tempo and first downbeat (a click track, if present, gives the exact tempo);
    - song parts: intro, verse, pre-chorus, chorus, bridge, solo, breaks, ending;
    - intensity of every part, kick and snare hits, ensemble accents and sudden stops.
    
-   The analysis editor shows the real waveforms of every track with a bar grid. You can drag the first downbeat, add extra downbeats where a bar is shorter, move part boundaries (they snap to bars), split and merge parts, and listen with a metronome click to check the grid.
-3. **Show** — generate the show automatically with built-in rules, or optionally ask a locally installed [Claude Code](https://claude.com/claude-code) to design it. Everything stays editable on a timeline with scenes (colours, intensity, effects, moving-head movements with left/right mirroring, strobe) and hits (blinders, strobe bursts, white flashes, blackouts for stops). Preview it with the stems' audio.
+   The analysis editor shows the real waveforms of every track with a bar grid. You can drag the first downbeat, add extra downbeats where a bar is shorter, move part boundaries (they snap to bars), split and merge parts, and listen with a metronome click to check the grid. For songs whose **tempo changes** switch on *⌛ Tempo libero*: no click, no bar grid and no snapping (the ruler shows minutes and seconds).
+3. **Show** — generate the show automatically with built-in rules, or optionally ask a locally installed [Claude Code](https://claude.com/claude-code) to design it. Everything stays editable on a timeline with scenes (colours, intensity, effects, moving-head movements with left/right mirroring, strobe, saved positions) and hits (blinders, strobe bursts, white flashes, blackouts for stops). Preview it with the stems' audio.
+   - **Advanced scene mode (🎚 Canali DMX della scena):** DMX faders for the selected scene. A channel set by hand always wins over what the scene gives to the light's group; only the hits (blackout, flash, blinders, strobe) stay on top of the light and colour channels.
 4. **Export** — save a MIDI control track (`.mid`) per song and load it in your backing-track player next to the audio.
 5. **Live** — the player sends MIDI to the computer; LightSciò listens and drives the lights through the DMX interface. In live use LightSciò does not play audio.
 
@@ -59,8 +65,8 @@ On Windows, FTDI-based dongles may need the FTDI VCP driver so they appear as a 
 
 ## Other features
 
-- **Adapt an existing show** (File menu): in a project with a different set of lights, import the songs and show of another project and choose, for each group of lights in this project, which group of the old show it takes its effects from. The other file is never modified.
-- **Export / import lighting setup** (File menu, `.lucirig`): reuse stage and lights in another project. On import you can replace the current lights or add to them; a `.luci` show can be used as the source too.
+- **Adapt an existing show** (File menu): in a project with a different set of lights, import the songs and show of another project and choose, for each group of lights in this project, which group of the old show it takes its effects from. The other file is never modified. Saved positions and channels set by hand belong to the old rig and are not imported.
+- **Export / import lighting setup** (File menu, `.lucirig`): reuse stage, lights, groups and saved positions in another project. On import you can replace the current lights or add to them; a `.luci` show can be used as the source too.
 - **Languages:** Italian and English (*Preferences → Language*; *Automatic* follows the system language).
 - Lanes can be resized and hidden; the layout is saved with the project.
 - **Preferences:** text size and button size.
@@ -141,9 +147,11 @@ Command-line options:
 
 ## Files
 
-- `.luci` — a show/project: rig, songs (paths to the stems, analysis, parts, scenes, hits), settings and view layout. The audio itself is not stored, only the paths to the stems.
-- `.lucirig` — a lighting setup (stage, fixtures, custom fixture profiles).
+- `.luci` — a show/project: rig, groups, saved moving-head positions, songs (paths to the stems, analysis, parts, scenes with their hand-set channels, hits), settings and view layout. The audio itself is not stored, only the paths to the stems. Files from older versions open as they are; files saved by this version cannot be opened by older ones.
+- `.lucirig` — a lighting setup (stage, fixtures, groups, positions, custom fixture profiles).
 - `.mid` — the MIDI control track for the backing-track player.
+
+The program keeps its data (preferences, the downloaded Open Fixture Library in `ofl/`, your imported fixtures in `local-fixtures/`) in its application-data folder (`%APPDATA%\LightSciò\data` on Windows, `~/Library/Application Support/LightSciò` on macOS).
 
 ## Fixture library: credits
 
@@ -159,7 +167,7 @@ The built-in generic profiles are approximations of common channel layouts; alwa
 
 ## Limitations
 
-- One tempo per song. Extra downbeats can shorten bars, but there are no tempo changes.
+- One tempo per song, or none: extra downbeats can shorten bars, but there are no tempo changes. For songs with tempo changes use *Tempo libero* (no grid, no click); effects then run at the average tempo.
 - One DMX universe; no network DMX (Art-Net / sACN).
 - 2.5D preview, not full 3D.
 - Generic fixture profiles and the automatic analysis are estimates: check them before a gig.

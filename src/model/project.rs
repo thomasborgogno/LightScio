@@ -1,0 +1,285 @@
+//! The project file: settings, timeline view, and everything it holds.
+
+use super::*;
+use crate::i18n::ts;
+use serde::{Deserialize, Serialize};
+
+/// Heights and visibility of the timeline lanes (saved with the project).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct ViewSettings {
+    pub sec_h: f32,
+    pub cue_h: f32,
+    pub hit_h: f32,
+    pub energy_h: f32,
+    pub track_h: f32,
+    pub show_energy: bool,
+    pub stage_frac: f32,
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        ViewSettings { sec_h: 28.0, cue_h: 30.0, hit_h: 24.0, energy_h: 44.0, track_h: 26.0, show_energy: true, stage_frac: 0.46 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum DmxProtocol {
+    OpenDmx,
+    EnttecPro,
+}
+
+impl DmxProtocol {
+    pub fn label(self) -> &'static str {
+        match self {
+            DmxProtocol::OpenDmx => ts("Open DMX / FTDI (dongle economici)"),
+            DmxProtocol::EnttecPro => ts("Compatibile Enttec DMX USB Pro"),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// 0 = any channel, 1..=16
+    pub midi_channel: u8,
+    pub dmx_protocol: DmxProtocol,
+    pub dmx_fps: u32,
+    pub claude_command: String,
+    pub stop_note_at_end: bool,
+    pub master: f32,
+    /// Last MIDI input port used (remembered with the project).
+    pub midi_port: String,
+    /// Last DMX interface port used.
+    pub dmx_port: String,
+    /// Opening the project goes straight to Live and connects MIDI/DMX by itself.
+    pub auto_live: bool,
+    /// If the remembered MIDI port is missing, use the first available one.
+    pub any_midi_port: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            midi_channel: 16,
+            dmx_protocol: DmxProtocol::OpenDmx,
+            dmx_fps: 40,
+            claude_command: "claude".to_string(),
+            stop_note_at_end: true,
+            master: 1.0,
+            midi_port: String::new(),
+            dmx_port: String::new(),
+            auto_live: false,
+            any_midi_port: true,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub stage: Stage,
+    pub custom_defs: Vec<FixtureDef>,
+    pub fixtures: Vec<FixtureInstance>,
+    pub songs: Vec<Song>,
+    #[serde(default)]
+    pub settings: Settings,
+    #[serde(default)]
+    pub next_id: u32,
+    #[serde(default)]
+    pub view: ViewSettings,
+    /// Fixture groups (older files: the default ones).
+    #[serde(default = "default_groups")]
+    pub groups: Vec<GroupDef>,
+    /// Saved moving-head positions, valid for the whole show.
+    #[serde(default)]
+    pub positions: Vec<AimPosition>,
+    /// Next ids of groups and positions (ids are not reused).
+    #[serde(default)]
+    pub next_group_id: u32,
+    #[serde(default)]
+    pub next_position_id: u32,
+}
+
+/// A lighting setup on its own (to convert a show to other lights).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Rig {
+    pub stage: Stage,
+    pub custom_defs: Vec<FixtureDef>,
+    pub fixtures: Vec<FixtureInstance>,
+    #[serde(default = "default_groups")]
+    pub groups: Vec<GroupDef>,
+    #[serde(default)]
+    pub positions: Vec<AimPosition>,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Project {
+            name: "Nuovo show".into(),
+            stage: Stage::default(),
+            custom_defs: vec![],
+            fixtures: vec![],
+            songs: vec![],
+            settings: Settings::default(),
+            next_id: 1,
+            view: ViewSettings::default(),
+            groups: default_groups(),
+            positions: vec![],
+            next_group_id: GroupKind::ALL.len() as u32,
+            next_position_id: 1,
+        }
+    }
+}
+
+impl Project {
+    pub fn fix(&mut self) {
+        // groups: ids below the cap, no duplicates
+        let mut seen = std::collections::BTreeSet::new();
+        self.groups.retain(|g| g.id < MAX_GROUPS && seen.insert(g.id));
+        // every fixture belongs to an existing group
+        let missing: Vec<u32> = self.fixtures.iter().map(|f| f.group).filter(|g| self.group(*g).is_none()).collect();
+        for id in missing {
+            if self.group(id).is_none() {
+                let kind = GroupKind::ALL.get(id as usize).copied().unwrap_or(GroupKind::Extra);
+                let name = if (id as usize) < GroupKind::ALL.len() { String::new() } else { crate::i18n::t(&format!("Gruppo {}", id)) };
+                self.groups.push(GroupDef { id, name, kind });
+            }
+        }
+        self.next_group_id = self.next_group_id.max(self.groups.iter().map(|g| g.id + 1).max().unwrap_or(0));
+        self.next_position_id = self.next_position_id.max(self.positions.iter().map(|p| p.id + 1).max().unwrap_or(0));
+        let slots = self.look_slots();
+        for s in &mut self.songs {
+            for c in &mut s.cues {
+                c.fix(slots);
+            }
+            s.sort();
+        }
+        let max = self.fixtures.iter().map(|f| f.id).max().unwrap_or(0);
+        if self.next_id <= max {
+            self.next_id = max + 1;
+        }
+        self.prune_fixture_refs();
+    }
+
+    /// Forget what refers to lights that are no longer there (saved positions,
+    /// channels set by hand in the scenes).
+    pub fn prune_fixture_refs(&mut self) {
+        let ids: std::collections::BTreeSet<u32> = self.fixtures.iter().map(|f| f.id).collect();
+        for p in &mut self.positions {
+            p.aims.retain(|a| ids.contains(&a.fixture));
+        }
+        for s in &mut self.songs {
+            for c in &mut s.cues {
+                c.channels.retain(|x| ids.contains(&x.fixture));
+            }
+        }
+    }
+
+    pub fn remove_fixtures(&mut self, ids: &std::collections::BTreeSet<u32>) {
+        self.fixtures.retain(|f| !ids.contains(&f.id));
+        self.prune_fixture_refs();
+    }
+    pub fn def<'a>(&'a self, catalog: &'a [FixtureDef], id: &str) -> Option<&'a FixtureDef> {
+        self.custom_defs.iter().find(|d| d.id == id).or_else(|| catalog.iter().find(|d| d.id == id))
+    }
+    /// First free DMX address after all patched fixtures.
+    pub fn next_address(&self, catalog: &[FixtureDef]) -> u16 {
+        let mut end = 1u16;
+        for f in &self.fixtures {
+            let n = self.def(catalog, &f.id_def()).map(|d| d.footprint()).unwrap_or(1);
+            end = end.max(f.address + n);
+        }
+        end.min(512)
+    }
+
+    // ------------------------------------------------------------ groups
+
+    pub fn group(&self, id: u32) -> Option<&GroupDef> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+    pub fn group_kind(&self, id: u32) -> GroupKind {
+        self.group(id).map(|g| g.kind).unwrap_or(GroupKind::Extra)
+    }
+    /// Number of looks every cue needs (highest group id + 1).
+    pub fn look_slots(&self) -> usize {
+        self.groups.iter().map(|g| g.id as usize + 1).max().unwrap_or(0).max(GroupKind::ALL.len())
+    }
+    /// The group new fixtures of this kind go to: the default one, else the first
+    /// of that kind, else a new one.
+    pub fn ensure_group(&mut self, kind: GroupKind) -> u32 {
+        let found = self
+            .groups
+            .iter()
+            .find(|g| g.kind == kind && g.id as usize == kind.idx() && g.name.is_empty())
+            .or_else(|| self.groups.iter().find(|g| g.kind == kind))
+            .map(|g| g.id);
+        found.unwrap_or_else(|| self.add_group(String::new(), kind))
+    }
+    /// New id: never one used before, so a restored undo step cannot meet an unrelated group
+    /// (only when all the ids were used up, the smallest free one).
+    pub fn add_group(&mut self, name: String, kind: GroupKind) -> u32 {
+        let next = self.next_group_id.max(self.groups.iter().map(|g| g.id + 1).max().unwrap_or(0));
+        let id = if next < MAX_GROUPS { next } else { (0..MAX_GROUPS).find(|i| self.group(*i).is_none()).unwrap_or(MAX_GROUPS - 1) };
+        self.next_group_id = id + 1;
+        self.groups.push(GroupDef { id, name, kind });
+        let slots = self.look_slots();
+        for s in &mut self.songs {
+            for c in &mut s.cues {
+                c.fix(slots);
+            }
+        }
+        id
+    }
+    /// Remove an empty group; its look in every scene goes back to "off".
+    pub fn remove_group(&mut self, id: u32) {
+        if self.fixtures.iter().any(|f| f.group == id) {
+            return;
+        }
+        self.groups.retain(|g| g.id != id);
+        for s in &mut self.songs {
+            for c in &mut s.cues {
+                if let Some(l) = c.looks.get_mut(id as usize) {
+                    *l = GroupLook::default();
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ positions
+
+    pub fn position(&self, id: u32) -> Option<&AimPosition> {
+        self.positions.iter().find(|p| p.id == id)
+    }
+    /// Ids of positions are never reused (a restored undo step could recall a different one).
+    pub fn new_position_id(&mut self) -> u32 {
+        let id = self.next_position_id.max(self.positions.iter().map(|p| p.id + 1).max().unwrap_or(0)).max(1);
+        self.next_position_id = id + 1;
+        id
+    }
+
+    /// After fixtures got another model: the channels set by hand in the scenes
+    /// move to the channel of the new model that does the same thing; the others
+    /// are dropped. `old` is the model each fixture had (by fixture id).
+    pub fn remap_fixture_channels(&mut self, old: &[(u32, FixtureDef)], new: &FixtureDef) {
+        for (id, od) in old {
+            let map = channel_map(od, new);
+            for s in &mut self.songs {
+                for c in &mut s.cues {
+                    c.channels.retain_mut(|x| {
+                        if x.fixture != *id {
+                            return true;
+                        }
+                        match map.get(x.ch as usize).copied().flatten() {
+                            Some(n) => {
+                                x.ch = n as u16;
+                                true
+                            }
+                            None => false,
+                        }
+                    });
+                }
+            }
+        }
+    }
+}

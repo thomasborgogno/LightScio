@@ -92,7 +92,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     let (eff, rate) = if kind == SectionKind::Break || i < 0.25 {
         (Effect::Breath, 8.0)
     } else if dance && i >= 0.65 {
-        if var % 2 == 0 {
+        if var.is_multiple_of(2) {
             (Effect::Kick, 1.0)
         } else {
             (Effect::Chase, 0.5)
@@ -117,10 +117,10 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     } else if i < 0.45 {
         (Movement::Figure8, 0.35, 8.0, 32.0)
     } else if i < 0.65 {
-        (if var % 2 == 0 { Movement::PanSweep } else { Movement::Fan }, 0.5, 4.0, 35.0)
+        (if var.is_multiple_of(2) { Movement::PanSweep } else { Movement::Fan }, 0.5, 4.0, 35.0)
     } else if i < 0.8 {
         (Movement::Circle, 0.7, 2.0, 38.0)
-    } else if var % 2 == 0 {
+    } else if var.is_multiple_of(2) {
         (Movement::Ballyhoo, 0.8, 2.0, 40.0)
     } else {
         (Movement::Crowd, 0.6, 2.0, 70.0)
@@ -516,6 +516,9 @@ fn parse_look(v: &Value) -> GroupLook {
 pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue>, Vec<Hit>), String> {
     let a = text.find('{').ok_or("La risposta di Claude non contiene uno show")?;
     let z = text.rfind('}').ok_or("La risposta di Claude non contiene uno show")?;
+    if z < a {
+        return Err("La risposta di Claude non contiene uno show".into());
+    }
     let v: Value = serde_json::from_str(&text[a..=z]).map_err(|e| format!("Risposta di Claude non valida: {e}"))?;
     let ana = song.analysis.as_ref();
     let dur = song.duration();

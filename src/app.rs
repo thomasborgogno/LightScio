@@ -1,18 +1,18 @@
-//! Main application state, background jobs, project files and top bar.
+//! The application: its state (`App`), the frame loop, the transport and the undo stack.
+//! Project files are in `files.rs`, background work in `jobs.rs`, the screens in `ui/`.
 
-use crate::analysis::{self, AnalysisOut, LoadOutput, Progress, ProgressHandle};
 use crate::audio::Player;
-use crate::autoshow;
 use crate::dmx::{self, PortInfo};
 use crate::engine::{self, FxState};
-#[allow(unused_imports)]
-use crate::i18n::{t, ts};
+use crate::files::{demo_project, load_project};
+use crate::i18n::ts;
+use crate::jobs::Job;
 use crate::live::{Shared, SharedHandle};
 use crate::midi::MidiIn;
 use crate::model::*;
-use egui::{Color32, RichText};
+use crate::ui::prefs::{apply_prefs, setup_style, Prefs};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,14 @@ pub enum Tab {
     Songs,
     Show,
     Live,
+}
+
+/// What the File menu does to the whole project (asks first when there are unsaved changes).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileAction {
+    New,
+    Open,
+    Demo,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,7 +47,7 @@ pub enum TlDrag {
     Boundary(usize),
     Seek,
     /// Lane being resized: lane, pointer y at start, height at start, lanes of that kind above.
-    Resize(crate::lanes::Lane, f32, f32, usize),
+    Resize(crate::ui::lanes::Lane, f32, f32, usize),
 }
 
 pub struct Timeline {
@@ -60,25 +68,6 @@ pub enum StageMode {
     Patch,
     Perspective,
     Plan,
-}
-
-pub enum JobResult {
-    Loaded {
-        song: usize,
-        analyze: bool,
-        out: Result<LoadOutput, String>,
-    },
-    Claude {
-        song: usize,
-        out: Result<(Vec<Cue>, Vec<Hit>), String>,
-    },
-}
-
-pub struct Job {
-    pub label: String,
-    pub progress: ProgressHandle,
-    pub rx: Receiver<JobResult>,
-    pub started: Instant,
 }
 
 pub struct Shot {
@@ -123,8 +112,8 @@ pub struct App {
     pub bpb_for_analysis: u32,
     /// Multi-selection of fixtures (always contains `sel_fixture` when set).
     pub sel_set: std::collections::BTreeSet<u32>,
-    pub plan_drag: Option<crate::stage::PlanDrag>,
-    pub patch_drag: Option<crate::patch::PatchDrag>,
+    pub plan_drag: Option<crate::ui::stage::PlanDrag>,
+    pub patch_drag: Option<crate::ui::patch::PatchDrag>,
     /// Favourite fixture models (kept across projects).
     pub favorites: Vec<FixtureDef>,
     /// Open Fixture Library: index, installed version, background job.
@@ -154,7 +143,7 @@ pub struct App {
     /// Last grid sent to the metronome.
     pub metro_key: String,
     /// "Convert show for other lights" dialog.
-    pub adapt: Option<crate::ui_convert::AdaptState>,
+    pub adapt: Option<crate::ui::adapt::AdaptState>,
     /// Lighting setup waiting for confirmation (replace or add): setup, file name.
     pub rig_import: Option<(Rig, String)>,
     /// The user pressed Stop on the MIDI input: do not reconnect by itself.
@@ -164,7 +153,7 @@ pub struct App {
     pub autostart_show: Option<PathBuf>,
     pub prefs: Prefs,
     pub show_prefs: bool,
-    pub update: crate::ui_update::UpdateState,
+    pub update: crate::ui::update::UpdateState,
     pub open_url: Option<String>,
     /// Fingerprint of the project as last saved/opened (to detect unsaved changes).
     pub saved_hash: u64,
@@ -178,6 +167,12 @@ pub struct App {
     pub manual: engine::Manual,
     /// Show tab: faders of the DMX channels of the selected scene.
     pub show_cue_faders: bool,
+    /// A continuous edit (drag, typing) in an inspector is in progress: it is one undo step.
+    pub edit_open: bool,
+    /// File ▸ New / Open / Demo waiting for the answer about unsaved changes.
+    pub confirm_action: Option<FileAction>,
+    /// Song (index) waiting for the delete confirmation.
+    pub confirm_delete_song: Option<usize>,
     /// "Posizioni" panel (saved moving-head positions) open in the rig tab.
     pub show_positions: bool,
     /// Position being edited.
@@ -187,7 +182,7 @@ pub struct App {
     /// Light the heads of the position being edited.
     pub pos_light: bool,
     /// Last position preview sent to the DMX thread.
-    pub aim_sent: Option<(Vec<(u32, f32, f32)>, bool)>,
+    pub aim_sent: Option<crate::live::AimPreview>,
     /// Fixtures imported by the user (local library, OFL format).
     pub local_lib: Vec<crate::ofl::OflEntry>,
     /// OFL files picked for import, waiting for confirmation.
@@ -200,7 +195,7 @@ pub enum EdDrag {
     /// None = first downbeat, Some(i) = extra downbeat i.
     Anchor(Option<usize>),
     Boundary(usize),
-    Resize(crate::lanes::Lane, f32, f32, usize),
+    Resize(crate::ui::lanes::Lane, f32, f32, usize),
 }
 
 pub struct EditorState {
@@ -356,6 +351,9 @@ impl App {
             show_faders: false,
             manual: Default::default(),
             show_cue_faders: false,
+            edit_open: false,
+            confirm_action: None,
+            confirm_delete_song: None,
             show_positions: false,
             pos_sel: None,
             pos_height: 1.2,
@@ -508,70 +506,6 @@ impl App {
         app
     }
 
-    fn project_hash(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        serde_json::to_string(&self.project)
-            .unwrap_or_default()
-            .hash(&mut h);
-        h.finish()
-    }
-    /// The current project state is the saved one (no unsaved changes).
-    pub fn mark_saved(&mut self) {
-        self.saved_hash = self.project_hash();
-    }
-    pub fn is_dirty(&self) -> bool {
-        self.project_hash() != self.saved_hash
-    }
-
-    /// Intercept the window close: with unsaved changes ask what to do first.
-    fn handle_close(&mut self, ctx: &egui::Context) {
-        if self.screenshot.is_some() || self.force_close {
-            return;
-        }
-        if ctx.input(|i| i.viewport().close_requested()) && self.is_dirty() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm_close = true;
-        }
-        if !self.confirm_close {
-            return;
-        }
-        let (mut save, mut discard, mut cancel) = (false, false, false);
-        egui::Window::new(ts("Modifiche non salvate"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(ts(
-                    "Ci sono modifiche non salvate al progetto. Vuoi salvarle prima di uscire?",
-                ));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    save = ui
-                        .button(RichText::new(ts("💾 Salva ed esci")).strong())
-                        .clicked();
-                    discard = ui.button(ts("Esci senza salvare")).clicked();
-                    cancel = ui.button(ts("Annulla")).clicked();
-                });
-            });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            cancel = true;
-        }
-        if save {
-            self.save(false);
-            // a cancelled "save as" dialog leaves the changes unsaved: stay open
-            if !self.is_dirty() {
-                discard = true;
-            }
-        }
-        if discard {
-            self.force_close = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if cancel {
-            self.confirm_close = false;
-        }
-    }
-
     // ------------------------------------------------------------ transport
 
     pub fn now(&self) -> f64 {
@@ -653,21 +587,65 @@ impl App {
         {
             return;
         }
-        self.player.stop();
         self.song = i.min(self.project.songs.len().saturating_sub(1));
+        self.sync_transport_song();
+        if self.audio_for != Some(self.song) {
+            self.reset_audio();
+        }
+    }
+
+    /// The transport (and so the DMX output and the Live tab) follows the song shown, stopped.
+    pub fn sync_transport_song(&mut self) {
+        self.player.stop();
         self.sel = Sel::None;
         self.tl.start = 0.0;
+        // what belongs to the previous song's view
+        self.pending_play = None;
+        self.play_until = None;
+        self.ed.sel = None;
+        self.ed.drag = None;
+        self.tl.drag = None;
+        self.edit_open = false;
         if let Ok(mut s) = self.shared.lock() {
             s.transport.song = self.song;
             s.transport.stop(false);
             self.last_gen = s.transport.gen;
         }
-        if self.audio_for != Some(self.song) {
-            self.player.set_buffer(None);
-            self.audio_for = None;
-            self.auto_audio_tried = None;
-            self.waves.clear();
-        }
+    }
+
+    /// Drop the audio in memory (it will be loaded again when needed).
+    pub fn reset_audio(&mut self) {
+        self.player.set_buffer(None);
+        self.audio_for = None;
+        self.auto_audio_tried = None;
+        self.waves.clear();
+    }
+
+    /// The songs changed under the running jobs (deleted, moved, tracks changed):
+    /// their results would land on the wrong song.
+    pub fn invalidate_jobs(&mut self) {
+        self.jobs.clear();
+        self.pending_play = None;
+    }
+
+    /// Another project replaces the current one: nothing of the old one may survive.
+    pub fn reset_session(&mut self) {
+        self.stop();
+        self.invalidate_jobs();
+        self.manual = Default::default();
+        self.song = 0;
+        self.sync_transport_song();
+        self.sel_fixture = None;
+        self.sel_set.clear();
+        self.edit_def = None;
+        self.info_def = None;
+        self.pos_sel = None;
+        self.aim_sent = None;
+        self.adapt = None;
+        self.rig_import = None;
+        self.local_import = None;
+        self.reset_audio();
+        self.undo.clear();
     }
 
     pub fn cur_song(&self) -> Option<&Song> {
@@ -686,14 +664,39 @@ impl App {
             }
         }
     }
-    pub fn do_undo(&mut self) {
-        if let Some((i, s)) = self.undo.pop() {
-            if let Some(dst) = self.project.songs.get_mut(i) {
-                *dst = s;
-                self.sel = Sel::None;
-                self.status = ts("Modifica annullata").into();
+    /// One undo step per continuous edit (drag, typing). `restore` puts the old
+    /// value back into a copy of the song; it runs at the first change only.
+    pub fn edit_undo(&mut self, changed: bool, restore: impl FnOnce(&mut Song)) {
+        if !changed {
+            self.edit_open = false;
+            return;
+        }
+        if !self.edit_open {
+            self.edit_open = true;
+            if let Some(s) = self.cur_song() {
+                let mut snap = s.clone();
+                restore(&mut snap);
+                self.undo.push((self.song, snap));
+                if self.undo.len() > 40 {
+                    self.undo.remove(0);
+                }
             }
         }
+    }
+
+    pub fn do_undo(&mut self) {
+        let Some((i, s)) = self.undo.pop() else { return };
+        if i >= self.project.songs.len() {
+            return;
+        }
+        // the change is undone where it happened
+        if i != self.song {
+            self.select_song(i);
+        }
+        self.project.songs[i] = s;
+        self.sel = Sel::None;
+        self.edit_open = false;
+        self.status = ts("Modifica annullata").into();
     }
 
     pub fn push_project(&mut self) {
@@ -702,6 +705,7 @@ impl App {
                 self.project.settings.master = m;
             }
             s.project = Arc::new(self.project.clone());
+            s.master = self.project.settings.master;
             s.dmx.protocol = self.project.settings.dmx_protocol;
             s.dmx.fps = self.project.settings.dmx_fps;
         }
@@ -728,547 +732,7 @@ impl App {
         self.play_until = until;
     }
 
-    /// Read the fixture library and, depending on `mode`, check / download a newer one.
-    pub fn start_ofl(&mut self, mode: crate::ofl::Update, manual: bool) {
-        if self.ofl_rx.is_some() {
-            return;
-        }
-        self.ofl_error = None;
-        self.ofl_manual = manual;
-        self.ofl_rx = Some(crate::ofl::spawn(mode, self.ofl_progress.clone()));
-    }
-
-    fn poll_ofl(&mut self) {
-        use crate::ofl::Msg;
-        let Some(rx) = &self.ofl_rx else { return };
-        let msgs: Vec<Msg> = rx.try_iter().collect();
-        for m in msgs {
-            match m {
-                Msg::Busy(s) => self.ofl_busy = Some(s),
-                Msg::Loaded(list, info) => {
-                    self.ofl = list;
-                    self.ofl_info = Some(info);
-                }
-                Msg::Updated(list, info) => {
-                    self.ofl = list;
-                    self.ofl_cache.clear();
-                    self.status = t(&format!(
-                        "Libreria fixture aggiornata: {} modelli (versione del {}).",
-                        self.ofl.len(),
-                        info.day()
-                    ));
-                    self.ofl_info = Some(info);
-                }
-                Msg::UpToDate(info) => {
-                    if self.ofl_manual {
-                        self.status = t(&format!(
-                            "La libreria fixture è già aggiornata (versione del {}).",
-                            info.day()
-                        ));
-                    }
-                    self.ofl_info = Some(info);
-                }
-                Msg::Failed(e) => {
-                    if self.ofl_manual {
-                        self.status = t(&format!("Libreria fixture: {e}"));
-                    }
-                    self.ofl_error = Some(e);
-                }
-                Msg::Done => {
-                    self.ofl_rx = None;
-                    self.ofl_busy = None;
-                    break;
-                }
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ jobs
-
-    pub fn job_running(&self, label_prefix: &str) -> bool {
-        self.jobs.iter().any(|j| j.label.starts_with(label_prefix))
-    }
-
-    pub fn start_load(&mut self, song: usize, analyze: bool) {
-        let Some(s) = self.project.songs.get(song) else {
-            return;
-        };
-        if s.tracks.is_empty() {
-            self.status = ts("Aggiungi prima le tracce audio del brano").into();
-            return;
-        }
-        let tracks = s.tracks.clone();
-        let bpb = self.bpb_for_analysis;
-        let progress: ProgressHandle = Arc::new(Mutex::new(Progress::default()));
-        let p2 = progress.clone();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let out = analysis::load_song(&tracks, analyze, bpb, &p2);
-            let _ = tx.send(JobResult::Loaded { song, analyze, out });
-        });
-        let label = if analyze {
-            format!("Analisi di «{}»", s.name)
-        } else {
-            format!("Carico l'audio di «{}»", s.name)
-        };
-        self.jobs.push(Job {
-            label,
-            progress,
-            rx,
-            started: Instant::now(),
-        });
-    }
-
-    pub fn start_claude(&mut self, song: usize) {
-        let Some(s) = self.project.songs.get(song) else {
-            return;
-        };
-        if s.analysis.is_none() {
-            self.status = ts("Analizza prima il brano").into();
-            return;
-        }
-        let prompt = autoshow::claude_prompt(s, &self.project, &self.catalog);
-        let cmd = self.project.settings.claude_command.clone();
-        let song_copy = s.clone();
-        let layout = autoshow::Layout::of(&self.project);
-        let progress: ProgressHandle = Arc::new(Mutex::new(Progress {
-            frac: 0.0,
-            msg: ts("Claude Code sta progettando lo show…").into(),
-        }));
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let out = autoshow::run_claude(&cmd, &prompt)
-                .and_then(|text| autoshow::parse_claude(&text, &song_copy, &layout));
-            let _ = tx.send(JobResult::Claude { song, out });
-        });
-        self.jobs.push(Job {
-            label: format!("Claude per «{}»", s.name),
-            progress,
-            rx,
-            started: Instant::now(),
-        });
-    }
-
-    fn poll_jobs(&mut self) {
-        let mut done = vec![];
-        for (i, j) in self.jobs.iter().enumerate() {
-            if let Ok(r) = j.rx.try_recv() {
-                done.push((i, r));
-            }
-        }
-        for (i, r) in done.into_iter().rev() {
-            self.jobs.remove(i);
-            match r {
-                JobResult::Loaded { song, analyze, out } => match out {
-                    Ok(o) => {
-                        if o.audio.data.is_empty() {
-                            self.status = crate::i18n::t(&format!(
-                                "Nessuna traccia audio leggibile (i file sono stati spostati o rinominati?): {}",
-                                o.errors.join("; ")
-                            ));
-                        } else if !o.errors.is_empty() {
-                            self.status =
-                                format!("Alcune tracce non lette: {}", o.errors.join("; "));
-                        }
-                        self.waves.insert(song, o.peaks);
-                        if song == self.song {
-                            self.player.set_buffer(Some(o.audio));
-                            self.audio_for = Some(song);
-                            if let Some((from, until)) = self.pending_play.take() {
-                                self.play_range(from, until);
-                            }
-                        }
-                        if analyze {
-                            if let Some(a) = o.analysis {
-                                let auto_show = self
-                                    .project
-                                    .songs
-                                    .get(song)
-                                    .map(|s| s.cues.is_empty())
-                                    .unwrap_or(false);
-                                if let Some(s) = self.project.songs.get_mut(song) {
-                                    apply_analysis(s, a);
-                                }
-                                let layout = autoshow::Layout::of(&self.project);
-                                if auto_show {
-                                    if let Some(s) = self.project.songs.get_mut(song) {
-                                        let (c, h) = autoshow::generate(s, &layout);
-                                        s.cues = c;
-                                        s.hits = h;
-                                    }
-                                }
-                                if o.errors.is_empty() {
-                                    let s = &self.project.songs[song];
-                                    let a = s.analysis.as_ref().unwrap();
-                                    self.status = crate::i18n::t(&format!(
-                                        "Analisi completata: {:.1} BPM, {} parti, {} stacchi/accenti — {}",
-                                        a.bpm,
-                                        s.sections.len(),
-                                        a.accents.len() + a.stops.len(),
-                                        a.character
-                                    ));
-                                }
-                            }
-                        } else if o.errors.is_empty() {
-                            self.status = ts("Audio pronto per l'anteprima").into();
-                        }
-                    }
-                    Err(e) => {
-                        self.pending_play = None;
-                        self.status = crate::i18n::t(&format!("Errore: {e}"));
-                    }
-                },
-                JobResult::Claude { song, out } => match out {
-                    Ok((c, h)) => {
-                        self.song = song;
-                        self.push_undo();
-                        if let Some(s) = self.project.songs.get_mut(song) {
-                            let n = c.len();
-                            s.cues = c;
-                            s.hits = h;
-                            self.status = crate::i18n::t(&format!("Claude ha creato lo show: {n} scene. Puoi modificarlo nella scheda Show (Annulla per tornare indietro)."));
-                        }
-                        self.sel = Sel::None;
-                    }
-                    Err(e) => self.status = crate::i18n::t(&format!("Claude Code: {e}")),
-                },
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ files
-
-    pub fn new_project(&mut self) {
-        self.stop();
-        self.project = Project::default();
-        self.manual = Default::default();
-        self.path = None;
-        self.song = 0;
-        self.sel = Sel::None;
-        self.player.set_buffer(None);
-        self.audio_for = None;
-        self.auto_audio_tried = None;
-        self.waves.clear();
-        self.undo.clear();
-        self.push_project();
-        self.mark_saved();
-        self.status =
-            ts("Nuovo progetto: aggiungi i fari (scheda Fari e palco) e i brani (scheda Brani)")
-                .into();
-    }
-
-    pub fn load_demo(&mut self) {
-        self.stop();
-        let (p, a, pk) = demo_project();
-        self.project = p;
-        self.manual = Default::default();
-        self.path = None;
-        self.song = 0;
-        self.sel = Sel::None;
-        self.player.set_buffer(a);
-        self.audio_for = Some(0);
-        self.waves.clear();
-        self.waves.insert(0, pk);
-        self.undo.clear();
-        self.push_project();
-        self.mark_saved();
-        self.status = ts("Progetto demo caricato").into();
-    }
-
-    pub fn open_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter(ts("Show luci"), &["luci", "json"])
-            .pick_file()
-        {
-            match load_project(&p) {
-                Ok(pr) => {
-                    self.stop();
-                    self.project = pr;
-                    self.manual = Default::default();
-                    self.path = Some(p.clone());
-                    self.song = 0;
-                    self.sel = Sel::None;
-                    self.player.set_buffer(None);
-                    self.audio_for = None;
-                    self.auto_audio_tried = None;
-                    self.waves.clear();
-                    self.undo.clear();
-                    self.push_project();
-                    self.mark_saved();
-                    self.enter_auto_live();
-                    self.status = crate::i18n::t(&format!("Aperto {}", p.display()));
-                    let missing = self
-                        .project
-                        .songs
-                        .iter()
-                        .flat_map(|s| &s.tracks)
-                        .filter(|t| !crate::relink::track_available(&t.path))
-                        .count();
-                    if missing > 0 {
-                        self.status = crate::i18n::t(&format!(
-                            "Aperto {}: {} tracce audio non trovate su questo computer (le luci funzionano comunque; File ▸ Ricollega tracce…)",
-                            p.display(),
-                            missing
-                        ));
-                    }
-                }
-                Err(e) => self.status = e,
-            }
-        }
-    }
-
-    /// "Ricollega tracce": pick the new folder with the audio files and re-point
-    /// every track of every song to it (matching by file name and parent folders).
-    pub fn relink_dialog(&mut self) {
-        let Some(root) = rfd::FileDialog::new()
-            .set_title(ts(
-                "Scegli la cartella che contiene gli MP3 (anche con sottocartelle)",
-            ))
-            .pick_folder()
-        else {
-            return;
-        };
-        self.stop();
-        let rep = crate::relink::relink(&mut self.project.songs, &root);
-        self.player.set_buffer(None);
-        self.audio_for = None;
-        self.auto_audio_tried = None;
-        self.waves.clear();
-        self.push_project();
-        self.status = if rep.missing == 0 {
-            crate::i18n::t(&format!("Tracce ricollegate: {} aggiornate, {} già a posto. Salva il progetto per mantenerle.", rep.relinked, rep.already_ok))
-        } else {
-            crate::i18n::t(&format!(
-                "Tracce ricollegate: {} aggiornate, {} già a posto, {} non trovate in questa cartella",
-                rep.relinked, rep.already_ok, rep.missing
-            ))
-        };
-    }
-
-    pub fn save(&mut self, as_new: bool) {
-        let path = if as_new || self.path.is_none() {
-            rfd::FileDialog::new()
-                .add_filter(ts("Show luci"), &["luci"])
-                .set_file_name(crate::i18n::t(&format!("{}.luci", self.project.name)))
-                .save_file()
-        } else {
-            self.path.clone()
-        };
-        if let Some(p) = path {
-            match serde_json::to_string_pretty(&self.project) {
-                Ok(text) => match std::fs::write(&p, text) {
-                    Ok(()) => {
-                        self.status = crate::i18n::t(&format!("Salvato in {}", p.display()));
-                        self.path = Some(p);
-                        self.mark_saved();
-                    }
-                    Err(e) => self.status = crate::i18n::t(&format!("Impossibile salvare: {e}")),
-                },
-                Err(e) => self.status = crate::i18n::t(&format!("Impossibile salvare: {e}")),
-            }
-        }
-    }
-
-    pub fn export_midi(&mut self, all: bool) {
-        if all {
-            let Some(dir) = rfd::FileDialog::new().pick_folder() else {
-                return;
-            };
-            let mut n = 0;
-            for s in &self.project.songs {
-                let (bytes, _) = crate::midi::export_song(s, &self.project.settings);
-                let name: String = s
-                    .name
-                    .chars()
-                    .map(|c| {
-                        if c.is_alphanumeric() || c == ' ' || c == '-' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect();
-                if std::fs::write(
-                    dir.join(format!("{:02} {} - luci.mid", s.program, name.trim())),
-                    bytes,
-                )
-                .is_ok()
-                {
-                    n += 1;
-                }
-            }
-            self.status = crate::i18n::t(&format!("Esportati {n} file MIDI in {}", dir.display()));
-        } else {
-            let Some(s) = self.cur_song() else { return };
-            let (bytes, list) = crate::midi::export_song(s, &self.project.settings);
-            let default = crate::i18n::t(&format!("{} - luci.mid", s.name));
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter(ts("MIDI"), &["mid"])
-                .set_file_name(default)
-                .save_file()
-            {
-                match std::fs::write(&p, bytes) {
-                    Ok(()) => {
-                        self.status = crate::i18n::t(&format!(
-                            "Traccia MIDI salvata ({} eventi) in {}",
-                            list.len(),
-                            p.display()
-                        ))
-                    }
-                    Err(e) => {
-                        self.status = crate::i18n::t(&format!("Impossibile salvare il MIDI: {e}"))
-                    }
-                }
-            }
-        }
-    }
-
     // ------------------------------------------------------------ frame
-
-    fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(ts("◉ LightSciò")).strong().size(17.0).color(Color32::from_rgb(255, 196, 60)));
-                ui.separator();
-                ui.menu_button(ts("File"), |ui| {
-                    if ui.button(ts("Nuovo progetto")).clicked() {
-                        self.new_project();
-                        ui.close();
-                    }
-                    if ui.button(ts("Apri…")).clicked() {
-                        self.open_dialog();
-                        ui.close();
-                    }
-                    if ui.button(ts("Salva")).clicked() {
-                        self.save(false);
-                        ui.close();
-                    }
-                    if ui.button(ts("Salva con nome…")).clicked() {
-                        self.save(true);
-                        ui.close();
-                    }
-                    if ui
-                        .button(ts("Ricollega tracce…"))
-                        .on_hover_text(ts("Indica la nuova cartella degli MP3 dopo aver spostato il progetto su un altro computer"))
-                        .clicked()
-                    {
-                        self.relink_dialog();
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button(ts("Esporta traccia MIDI del brano…")).clicked() {
-                        self.export_midi(false);
-                        ui.close();
-                    }
-                    if ui.button(ts("Esporta MIDI di tutti i brani…")).clicked() {
-                        self.export_midi(true);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .button(ts("Adatta show esistente…"))
-                        .on_hover_text(ts("Importa brani e show da un altro progetto adattandoli ai fari di questo"))
-                        .clicked()
-                    {
-                        self.open_adapt();
-                        ui.close();
-                    }
-                    if ui.button(ts("Esporta setup luci…")).on_hover_text(ts("Salva palco e fari in un file, per riusarli in altri progetti")).clicked() {
-                        self.export_rig();
-                        ui.close();
-                    }
-                    if ui
-                        .button(ts("Importa setup luci…"))
-                        .on_hover_text(ts("Carica palco e fari da un file di setup o da un altro show"))
-                        .clicked()
-                    {
-                        self.pick_rig_import();
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button(ts("⚙ Preferenze…")).clicked() {
-                        self.show_prefs = true;
-                        ui.close();
-                    }
-                    if ui.button(ts("⬆ Controlla aggiornamenti…")).clicked() {
-                        self.show_prefs = true;
-                        self.update.dismissed = false;
-                        self.start_update_check(true);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button(ts("Carica il progetto demo")).clicked() {
-                        self.load_demo();
-                        ui.close();
-                    }
-                });
-                ui.separator();
-                for (t, label) in [
-                    (Tab::Rig, ts("🔦 Fari e palco")),
-                    (Tab::Songs, ts("🎵 Brani e analisi")),
-                    (Tab::Show, ts("💡 Show")),
-                    (Tab::Live, ts("🔴 Live")),
-                ] {
-                    let sel = self.tab == t;
-                    let txt = RichText::new(label).size(14.0);
-                    if ui.add(egui::Button::selectable(sel, txt)).clicked() {
-                        self.tab = t;
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⚙").on_hover_text(ts("Preferenze: dimensione di testi e pulsanti")).clicked() {
-                        self.show_prefs = !self.show_prefs;
-                    }
-                    ui.label(RichText::new(&self.project.name).color(Color32::GRAY));
-                    if !self.manual.values.is_empty() {
-                        let n = self.manual.count();
-                        let b = egui::Button::new(RichText::new(t(&format!("🎚 {n} canali manuali ✕"))).color(Color32::BLACK)).fill(Color32::from_rgb(255, 170, 40));
-                        if ui.add(b).on_hover_text(ts("Questi canali sono impostati a mano e sovrascrivono lo show. Clic: tornano tutti allo show.")).clicked() {
-                            self.manual = Default::default();
-                        }
-                    }
-                    let (live, ok) = {
-                        let s = self.shared.lock();
-                        match s {
-                            Ok(s) => (s.dmx.port.is_some(), s.dmx_status.starts_with("Collegato")),
-                            Err(_) => (false, false),
-                        }
-                    };
-                    let (c, t) = if live && ok {
-                        (Color32::from_rgb(80, 220, 120), ts("DMX attivo"))
-                    } else if live {
-                        (Color32::from_rgb(240, 160, 60), ts("DMX in attesa"))
-                    } else {
-                        (Color32::GRAY, ts("DMX spento"))
-                    };
-                    ui.label(RichText::new(format!("● {t}")).color(c));
-                    let m = if self.midi.conn.is_some() { (ts("● MIDI in ascolto"), Color32::from_rgb(80, 220, 120)) } else { (ts("● MIDI spento"), Color32::GRAY) };
-                    ui.label(RichText::new(m.0).color(m.1));
-                });
-            });
-            ui.add_space(2.0);
-        });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                for j in &self.jobs {
-                    let p = j.progress.lock().map(|p| p.clone()).unwrap_or_default();
-                    ui.spinner();
-                    ui.label(crate::i18n::t(&format!(
-                        "{} — {} ({:.0}s)",
-                        j.label,
-                        p.msg,
-                        j.started.elapsed().as_secs_f32()
-                    )));
-                    if p.frac > 0.0 {
-                        ui.add(egui::ProgressBar::new(p.frac).desired_width(120.0));
-                    }
-                    ui.separator();
-                }
-                ui.label(RichText::new(t(&self.status)).color(Color32::from_rgb(190, 190, 205)));
-            });
-        });
-    }
 
     fn sync_transport(&mut self) {
         let (gen, playing, by_midi, song, pos) = match self.shared.lock() {
@@ -1320,24 +784,18 @@ impl App {
 
     pub fn compute_states(&mut self) {
         let t = self.now();
-        let (blackout, identify) = self
+        let (blackout, identify, shown_song, master) = self
             .shared
             .lock()
             .map(|s| {
                 (
                     s.blackout,
-                    s.identify
-                        .clone()
-                        .filter(|(_, at)| at.elapsed() < Duration::from_secs(3))
-                        .map(|x| x.0),
+                    s.identify.clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|x| x.0),
+                    s.transport.song,
+                    s.master,
                 )
             })
-            .unwrap_or((false, None));
-        let shown_song = self
-            .shared
-            .lock()
-            .map(|s| s.transport.song)
-            .unwrap_or(self.song);
+            .unwrap_or((false, None, self.song, self.project.settings.master));
         // blackout and "identify" win over the hand-set channels (as on the DMX output)
         let plain = !blackout && identify.is_none();
         self.states = engine::render(&engine::RenderInput {
@@ -1347,6 +805,7 @@ impl App {
             t,
             blackout,
             identify,
+            master,
         });
         if plain {
             if let Some((aims, light)) = &self.aim_sent {
@@ -1416,6 +875,7 @@ impl eframe::App for App {
         self.frame += 1;
         let manual_before = self.manual.clone();
         self.handle_close(ctx);
+        self.ui_confirm_action(ctx);
         self.poll_jobs();
         self.poll_ofl();
         self.sync_transport();
@@ -1423,23 +883,19 @@ impl eframe::App for App {
             self.push_project();
         }
         self.song = self.song.min(self.project.songs.len().saturating_sub(1));
-        // keep the preview audio of the current song ready (e.g. after reopening a project)
-        // (checked only while audio is missing and not yet tried: avoids a disk stat on every frame)
-        let has_tracks = self.audio_for != Some(self.song)
-            && self.auto_audio_tried != Some(self.song)
-            && self
-                .cur_song()
-                .map(crate::relink::song_has_audio)
-                .unwrap_or(false);
+        // keep the preview audio of the current song ready (e.g. after reopening a project).
+        // The disk is looked at once per song (relinking or editing the tracks resets this).
         if self.screenshot.is_none()
-            && has_tracks
             && self.audio_for != Some(self.song)
             && self.auto_audio_tried != Some(self.song)
             && !self.job_running("Carico")
             && !self.job_running("Analisi")
+            && !self.project.songs.is_empty()
         {
             self.auto_audio_tried = Some(self.song);
-            self.start_load(self.song, false);
+            if self.cur_song().map(crate::relink::song_has_audio).unwrap_or(false) {
+                self.start_load(self.song, false);
+            }
         }
         self.compute_states();
         self.top_bar(ctx);
@@ -1482,235 +938,6 @@ impl eframe::App for App {
         }
         if let Ok(s) = serde_json::to_string(&self.prefs) {
             storage.set_string("prefs", s);
-        }
-    }
-}
-
-// ---------------------------------------------------------------- helpers
-
-pub fn apply_analysis(s: &mut Song, a: AnalysisOut) {
-    for (t, env) in s.tracks.iter_mut().zip(a.track_envs) {
-        t.env = env;
-    }
-    // a new analysis keeps the "free tempo" choice of the song
-    let free_time = s.analysis.as_ref().map(|x| x.free_time).unwrap_or(false);
-    s.analysis = Some(Analysis { free_time, ..a.analysis });
-    s.sections = a.sections;
-    s.sort();
-}
-
-pub fn load_project(p: &std::path::Path) -> Result<Project, String> {
-    let text = std::fs::read_to_string(p)
-        .map_err(|e| crate::i18n::t(&format!("Impossibile aprire {}: {e}", p.display())))?;
-    let mut pr: Project = serde_json::from_str(&text)
-        .map_err(|e| crate::i18n::t(&format!("File non valido: {e}")))?;
-    pr.fix();
-    Ok(pr)
-}
-
-pub fn demo_project() -> (Project, Option<Arc<analysis::AudioBuf>>, Vec<Vec<f32>>) {
-    let mut p = Project {
-        name: ts("Show demo").into(),
-        ..Project::default()
-    };
-    crate::demo::demo_rig(&mut p);
-    let mut song = Song::new(ts("Brano demo (sintetico)"), 0);
-    song.tracks = crate::demo::demo_tracks();
-    let prog: ProgressHandle = Arc::new(Mutex::new(Progress::default()));
-    let mut audio = None;
-    let mut peaks = vec![];
-    if let Ok(out) = analysis::load_song(&song.tracks, true, 4, &prog) {
-        audio = Some(out.audio);
-        peaks = out.peaks;
-        if let Some(a) = out.analysis {
-            apply_analysis(&mut song, a);
-        }
-        let (c, h) = autoshow::generate(&song, &autoshow::Layout::of(&p));
-        song.cues = c;
-        song.hits = h;
-    }
-    p.songs.push(song);
-    p.fix();
-    (p, audio, peaks)
-}
-
-/// The built-in font lacks many symbols (↶ ⧉ ● ▼ …): add the system symbol
-/// fonts as fallbacks so every icon is drawn instead of an empty square.
-fn setup_fonts(ctx: &egui::Context) {
-    let candidates = [
-        r"C:\Windows\Fonts\seguisym.ttf",
-        r"C:\Windows\Fonts\seguiemj.ttf",
-        r"C:\Windows\Fonts\segoeui.ttf",
-        "/System/Library/Fonts/Apple Symbols.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/Library/Fonts/Arial Unicode.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ];
-    let mut fonts = egui::FontDefinitions::default();
-    let mut added = 0;
-    for (i, p) in candidates.iter().enumerate() {
-        if let Ok(bytes) = std::fs::read(p) {
-            let name = format!("sys_symbols_{i}");
-            fonts
-                .font_data
-                .insert(name.clone(), Arc::new(egui::FontData::from_owned(bytes)));
-            for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                fonts.families.entry(fam).or_default().push(name.clone());
-            }
-            added += 1;
-        }
-    }
-    if added > 0 {
-        ctx.set_fonts(fonts);
-    }
-}
-
-fn setup_style(ctx: &egui::Context) {
-    setup_fonts(ctx);
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = Color32::from_rgb(20, 21, 27);
-    v.window_fill = Color32::from_rgb(24, 25, 32);
-    v.extreme_bg_color = Color32::from_rgb(12, 12, 16);
-    v.faint_bg_color = Color32::from_rgb(28, 29, 37);
-    v.selection.bg_fill = Color32::from_rgb(170, 110, 20);
-    v.selection.stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(255, 210, 120));
-    v.widgets.hovered.bg_fill = Color32::from_rgb(55, 57, 70);
-    v.widgets.inactive.bg_fill = Color32::from_rgb(40, 42, 52);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 42, 52);
-    ctx.set_visuals(v);
-    apply_prefs(ctx, &Prefs::default());
-}
-
-/// Look preferences, kept across projects.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Prefs {
-    /// Text size multiplier.
-    pub text_scale: f32,
-    /// Button / control size multiplier.
-    pub button_scale: f32,
-    pub check_updates: bool,
-    pub update_repo: String,
-    pub skip_version: String,
-    pub last_update_check: u64,
-    /// "auto" (system), "it" or "en".
-    pub language: String,
-    /// Check the fixture library for updates (once a day) and install them.
-    pub ofl_auto: bool,
-}
-
-impl Default for Prefs {
-    fn default() -> Self {
-        Prefs {
-            text_scale: 1.0,
-            button_scale: 1.0,
-            check_updates: true,
-            update_repo: crate::update::DEFAULT_REPO.to_string(),
-            skip_version: String::new(),
-            last_update_check: 0,
-            language: "auto".to_string(),
-            ofl_auto: true,
-        }
-    }
-}
-
-pub fn apply_prefs(ctx: &egui::Context, p: &Prefs) {
-    let base = egui::Style::default();
-    let t = p.text_scale.clamp(0.6, 2.5);
-    let b = p.button_scale.clamp(0.6, 3.0);
-    ctx.style_mut(|s| {
-        for (style, font) in s.text_styles.iter_mut() {
-            if let Some(def) = base.text_styles.get(style) {
-                font.size = def.size * t;
-            }
-        }
-        s.spacing.item_spacing = egui::vec2(7.0, 5.0) * b.sqrt();
-        s.spacing.button_padding = egui::vec2(8.0, 3.0) * b;
-        s.spacing.interact_size = egui::vec2(40.0 * b, 18.0 * b.max(t * 0.9));
-        s.spacing.icon_width = 14.0 * b;
-        s.spacing.icon_width_inner = 8.0 * b;
-        s.spacing.slider_width = 100.0 * b;
-        s.spacing.combo_height = 200.0 * b.max(1.0);
-    });
-}
-
-impl App {
-    pub fn ui_prefs(&mut self, ctx: &egui::Context) {
-        if !self.show_prefs {
-            return;
-        }
-        let mut open = true;
-        let mut changed = false;
-        let mut lang_changed = false;
-        egui::Window::new(ts("⚙ Preferenze"))
-            .open(&mut open)
-            .resizable(false)
-            .default_width(380.0)
-            .show(ctx, |ui| {
-                egui::Grid::new("prefs")
-                    .num_columns(2)
-                    .spacing([12.0, 10.0])
-                    .show(ui, |ui| {
-                        ui.label(ts("Dimensione testi"));
-                        changed |= ui
-                            .add(
-                                egui::Slider::new(&mut self.prefs.text_scale, 0.7..=2.0)
-                                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                            )
-                            .changed();
-                        ui.end_row();
-                        ui.label(ts("Dimensione pulsanti"));
-                        changed |= ui
-                            .add(
-                                egui::Slider::new(&mut self.prefs.button_scale, 0.7..=2.5)
-                                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                            )
-                            .changed();
-                        ui.end_row();
-                    });
-                ui.horizontal(|ui| {
-                    ui.label(ts("Lingua"));
-                    let cur = self.prefs.language.clone();
-                    let name = |c: &str| match c {
-                        "it" => "Italiano",
-                        "en" => "English",
-                        _ => ts("Automatica (sistema)"),
-                    };
-                    egui::ComboBox::from_id_salt("lang")
-                        .selected_text(name(&cur))
-                        .show_ui(ui, |ui| {
-                            for c in ["auto", "it", "en"] {
-                                if ui.selectable_label(cur == c, name(c)).clicked() && cur != c {
-                                    self.prefs.language = c.to_string();
-                                    lang_changed = true;
-                                }
-                            }
-                        });
-                });
-                ui.horizontal(|ui| {
-                    if ui.button(ts("Ripristina")).clicked() {
-                        self.prefs.text_scale = 1.0;
-                        self.prefs.button_scale = 1.0;
-                        changed = true;
-                    }
-                    ui.label(
-                        RichText::new(ts("Le preferenze valgono per tutti i progetti."))
-                            .size(11.0)
-                            .color(Color32::GRAY),
-                    );
-                });
-                self.ui_update_prefs(ui);
-            });
-        if changed {
-            apply_prefs(ctx, &self.prefs);
-        }
-        if lang_changed {
-            crate::i18n::set_english(crate::i18n::resolve(&self.prefs.language));
-            // generic fixture names follow the language
-            self.catalog = crate::catalog::builtin();
-        }
-        if !open {
-            self.show_prefs = false;
         }
     }
 }

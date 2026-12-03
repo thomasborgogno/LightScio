@@ -145,9 +145,7 @@ impl MidiIn {
             "lightscio-in",
             move |_stamp, msg, _| {
                 let at = Instant::now();
-                if let Ok(mut s) = sh.lock() {
-                    s.handle_midi(msg, at);
-                }
+                crate::live::lock(&sh).handle_midi(msg, at);
             },
             (),
         ) {

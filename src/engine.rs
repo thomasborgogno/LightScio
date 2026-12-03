@@ -161,7 +161,8 @@ fn look_state(
                 bp + 75.0 * s * (w + k as f32 * 1.3).sin(),
                 bt + 35.0 * s * (1.7 * w + k as f32 * 2.1).sin(),
             ),
-            Movement::Crowd => (bp + side * 25.0 + 10.0 * s * w.sin(), 72.0 + 8.0 * s * w.cos()),
+            // towards the audience, unless a saved position says where the heads point
+            Movement::Crowd => (bp + side * 25.0 + 10.0 * s * w.sin(), if aim.is_some() { bt } else { 72.0 } + 8.0 * s * w.cos()),
             Movement::Fan => (bp + side * 50.0 * s.max(0.2), bt),
         };
         let left = inst.x < -0.05;
@@ -181,6 +182,9 @@ fn look_state(
     st
 }
 
+/// How far back hits are looked up: the longest hit lasts 8 s (see `parse_claude`), plus its tail.
+const MAX_HIT_SPAN: f64 = 10.0;
+
 pub struct RenderInput<'a> {
     pub project: &'a Project,
     pub catalog: &'a [FixtureDef],
@@ -188,6 +192,8 @@ pub struct RenderInput<'a> {
     pub t: f64,
     pub blackout: bool,
     pub identify: Option<Vec<u32>>,
+    /// Master intensity 0..1.
+    pub master: f32,
 }
 
 /// Mix a flash colour over the current light output (additive look, no colour "sticking").
@@ -315,7 +321,7 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
     // hits: blackouts first, then flashes. `hit` marks the lights a hit is changing.
     let kinds: Vec<GroupKind> = p.fixtures.iter().map(|f| p.group_kind(f.group)).collect();
     let mut hit = vec![false; out.len()];
-    let start = song.hits.partition_point(|h| h.time < t - 6.0);
+    let start = song.hits.partition_point(|h| h.time < t - MAX_HIT_SPAN);
     for h in &song.hits[start..] {
         if h.time > t {
             break;
@@ -379,7 +385,7 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
             !(light && i.map(|i| hit[i]).unwrap_or(false))
         });
     }
-    let master = p.settings.master.clamp(0.0, 1.0);
+    let master = inp.master.clamp(0.0, 1.0);
     for s in &mut out {
         s.dim = (s.dim * master).clamp(0.0, 1.0);
     }
@@ -401,6 +407,20 @@ pub fn frame_universe(p: &Project, catalog: &[FixtureDef], frame: &Frame) -> [u8
     let mut u = universe(p, catalog, &frame.states);
     apply_manual(p, catalog, &frame.exact, &mut u);
     u
+}
+
+/// The position being edited wins over the show on the DMX output: the heads
+/// point there (and are lit, if asked), the scene's hand-set pan / tilt of
+/// those heads is dropped; their other hand-set channels stay.
+pub fn apply_aims_frame(p: &Project, catalog: &[FixtureDef], frame: &mut Frame, aims: &[(u32, f32, f32)], light: bool) {
+    apply_aims(p, &mut frame.states, aims, light);
+    frame.exact.values.retain(|(id, ch), _| {
+        if !aims.iter().any(|a| a.0 == *id) {
+            return true;
+        }
+        let kind = p.fixtures.iter().find(|f| f.id == *id).and_then(|f| p.def(catalog, &f.def_id)).and_then(|d| d.channels.get(*ch)).map(|c| c.kind);
+        !matches!(kind, Some(ChannelKind::Pan | ChannelKind::PanFine | ChannelKind::Tilt | ChannelKind::TiltFine))
+    });
 }
 
 /// Moving heads shown at a saved position while it is being edited:
@@ -706,7 +726,7 @@ mod tests {
     }
 
     fn frame_at(p: &Project, cat: &[FixtureDef], s: &Song, t: f64) -> [u8; 512] {
-        let f = render_frame(&RenderInput { project: p, catalog: cat, song: Some(s), t, blackout: false, identify: None });
+        let f = render_frame(&RenderInput { project: p, catalog: cat, song: Some(s), t, blackout: false, identify: None, master: 1.0 });
         frame_universe(p, cat, &f)
     }
 
@@ -748,7 +768,7 @@ mod tests {
         let g = p.add_group("Wash 2".into(), GroupKind::FrontWash);
         p.fixtures[1].group = g;
         let s = song_with_scene();
-        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None });
+        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
         assert_eq!(st[0].dim, 1.0);
         assert_eq!(st[1].dim, 0.0);
         // a moving head recalls a saved position
@@ -758,60 +778,14 @@ mod tests {
         let slots = p.look_slots();
         s.cues[0].fix(slots);
         s.cues[0].looks[g as usize] = GroupLook { intensity: 1.0, position: Some(7), ..GroupLook::default() };
-        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None });
+        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
         assert_eq!((st[1].pan, st[1].tilt), (30.0, 50.0));
     }
 
-    #[test]
-    fn old_files_keep_their_groups() {
-        let json = r#"{"id":3,"def_id":"par-rgb-7","name":"x","address":1,"x":0,"y":0,"z":0,"hanging":false,"group":"HeadsBack"}"#;
-        let f: FixtureInstance = serde_json::from_str(json).unwrap();
-        assert_eq!(f.group, GroupKind::HeadsBack.idx() as u32);
-        let back: FixtureInstance = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
-        assert_eq!(back.group, f.group);
-        let p: Project = serde_json::from_str(r#"{"name":"x","stage":{"width":10,"depth":6,"truss_front":4,"truss_back":5},"custom_defs":[],"fixtures":[],"songs":[]}"#).unwrap();
-        assert_eq!(p.groups.len(), GroupKind::ALL.len());
-        assert!(p.positions.is_empty());
-    }
 
-    #[test]
-    fn channels_move_to_the_new_model() {
-        let cat = crate::catalog::builtin();
-        let def = |id: &str| cat.iter().find(|d| d.id == id).unwrap().clone();
-        // 7-channel PAR -> 8-channel RGBW PAR: dimmer and colours keep their meaning
-        let (a, b) = (def("par-rgb-7"), def("par-rgbw-8"));
-        let map = channel_map(&a, &b);
-        for (i, m) in map.iter().enumerate() {
-            if let Some(j) = m {
-                assert_eq!(a.channels[i].kind, b.channels[*j].kind);
-            }
-        }
-        let idx = |d: &FixtureDef, k: ChannelKind| d.channels.iter().position(|c| c.kind == k);
-        assert_eq!(map[idx(&a, ChannelKind::Blue).unwrap()], idx(&b, ChannelKind::Blue));
-        let mut p = Project::default();
-        let mut s = Song::new("t", 0);
-        let mut c = Cue::blank(0.0, "a");
-        c.set_channel(1, idx(&a, ChannelKind::Blue).unwrap(), Some(9));
-        c.set_channel(1, 6, Some(5)); // "Velocità programmi": same name in the new model
-        c.set_channel(1, 5, Some(4)); // "Modalità" (fixed value): moves by name too
-        s.cues.push(c);
-        p.songs.push(s);
-        p.remap_fixture_channels(&[(1, a.clone())], &b);
-        let ch = &p.songs[0].cues[0].channels;
-        assert_eq!(ch.len(), 3);
-        assert_eq!((ch[1].ch, ch[2].ch), (7, 6));
-        assert_eq!(ch[0].ch as usize, idx(&b, ChannelKind::Blue).unwrap());
-    }
 
-    #[test]
-    fn free_tempo_songs_do_not_snap() {
-        let mut a = Analysis { bpm: 120.0, beats_per_bar: 4, duration: 60.0, ..Default::default() };
-        assert_eq!(a.snap(10.23, 1.0), 10.0);
-        a.free_time = true;
-        assert_eq!(a.snap(10.23, 1.0), 10.23);
-        assert_eq!(a.snap_bar(10.23), 10.23);
-        // older files: steady tempo
-        let old: Analysis = serde_json::from_str(r#"{"bpm":120,"offset":0,"beats_per_bar":4,"duration":60,"env":[],"kicks":[],"snares":[],"accents":[],"stops":[],"character":"","mean_intensity":0}"#).unwrap();
-        assert!(!old.free_time);
-    }
+
+
+
+
 }

@@ -282,7 +282,7 @@ impl App {
                         ui.label(RichText::new(ts("Fonte:")).size(11.0).color(Color32::GRAY));
                         ui.hyperlink_to(RichText::new(format!("{} · {}", i.library, i.key)).size(11.0), format!("{}/{}", crate::ofl::SITE, i.key));
                         if !i.version.is_empty() {
-                            ui.label(RichText::new(t(&format!("versione {}", &i.version[..i.version.len().min(7)]))).size(11.0).color(Color32::GRAY));
+                            ui.label(RichText::new(t(&format!("versione {}", i.version.chars().take(7).collect::<String>()))).size(11.0).color(Color32::GRAY));
                         }
                     });
                     let mut meta = vec![];

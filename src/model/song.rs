@@ -1,0 +1,246 @@
+//! Songs: tracks, parts, hits.
+
+use super::*;
+use crate::i18n::ts;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum TrackRole {
+    Drums,
+    Kick,
+    Snare,
+    Bass,
+    Guitar,
+    Keys,
+    Vocals,
+    Click,
+    Other,
+    Ignore,
+}
+
+impl TrackRole {
+    pub const ALL: [TrackRole; 10] = [
+        TrackRole::Drums,
+        TrackRole::Kick,
+        TrackRole::Snare,
+        TrackRole::Bass,
+        TrackRole::Guitar,
+        TrackRole::Keys,
+        TrackRole::Vocals,
+        TrackRole::Click,
+        TrackRole::Other,
+        TrackRole::Ignore,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            TrackRole::Drums => ts("Batteria"),
+            TrackRole::Kick => ts("Cassa"),
+            TrackRole::Snare => ts("Rullante"),
+            TrackRole::Bass => ts("Basso"),
+            TrackRole::Guitar => ts("Chitarre"),
+            TrackRole::Keys => ts("Tastiere / synth"),
+            TrackRole::Vocals => ts("Voci / cori"),
+            TrackRole::Click => ts("Click / guida"),
+            TrackRole::Other => ts("Altro strumento"),
+            TrackRole::Ignore => ts("Ignora"),
+        }
+    }
+    pub fn is_drum(self) -> bool {
+        matches!(self, TrackRole::Drums | TrackRole::Kick | TrackRole::Snare)
+    }
+    /// Guess the role from a file name (Italian and English words).
+    pub fn guess(name: &str) -> TrackRole {
+        let n = name.to_lowercase();
+        let has = |w: &[&str]| w.iter().any(|x| n.contains(x));
+        if has(&["click", "metro", "guide", "guida", "cue", "count"]) {
+            TrackRole::Click
+        } else if has(&["kick", "cassa", "bd"]) {
+            TrackRole::Kick
+        } else if has(&["snare", "rullante", "sn"]) && !has(&["synth"]) {
+            TrackRole::Snare
+        } else if has(&["drum", "batt", "perc", "loop", "beat", "ovh", "overhead", "tom", "hat"]) {
+            TrackRole::Drums
+        } else if has(&["bass", "basso", "sub"]) {
+            TrackRole::Bass
+        } else if has(&["gtr", "guit", "chit"]) {
+            TrackRole::Guitar
+        } else if has(&["key", "synth", "pad", "piano", "organ", "tast", "string", "archi"]) {
+            TrackRole::Keys
+        } else if has(&["vox", "voc", "voce", "cori", "choir", "bv", "lead"]) {
+            TrackRole::Vocals
+        } else {
+            TrackRole::Other
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct TrackInfo {
+    pub path: String,
+    pub name: String,
+    pub role: TrackRole,
+    /// Loudness envelope at ENV_FPS, 0..1 (for drawing).
+    #[serde(default)]
+    pub env: Vec<f32>,
+    /// Hidden in the timelines.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+pub const ENV_FPS: f64 = 20.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum SectionKind {
+    Intro,
+    Verse,
+    PreChorus,
+    Chorus,
+    Bridge,
+    Solo,
+    Break,
+    Outro,
+    Other,
+}
+
+impl SectionKind {
+    pub const ALL: [SectionKind; 9] = [
+        SectionKind::Intro,
+        SectionKind::Verse,
+        SectionKind::PreChorus,
+        SectionKind::Chorus,
+        SectionKind::Bridge,
+        SectionKind::Solo,
+        SectionKind::Break,
+        SectionKind::Outro,
+        SectionKind::Other,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            SectionKind::Intro => ts("Intro"),
+            SectionKind::Verse => ts("Strofa"),
+            SectionKind::PreChorus => ts("Pre-ritornello"),
+            SectionKind::Chorus => ts("Ritornello"),
+            SectionKind::Bridge => ts("Bridge / special"),
+            SectionKind::Solo => ts("Assolo"),
+            SectionKind::Break => ts("Stacco / break"),
+            SectionKind::Outro => ts("Finale"),
+            SectionKind::Other => ts("Altro"),
+        }
+    }
+    pub fn color(self) -> [u8; 3] {
+        match self {
+            SectionKind::Intro => [70, 90, 160],
+            SectionKind::Verse => [50, 130, 150],
+            SectionKind::PreChorus => [150, 130, 50],
+            SectionKind::Chorus => [180, 60, 70],
+            SectionKind::Bridge => [130, 70, 160],
+            SectionKind::Solo => [200, 110, 40],
+            SectionKind::Break => [90, 90, 90],
+            SectionKind::Outro => [60, 70, 120],
+            SectionKind::Other => [80, 100, 80],
+        }
+    }
+}
+
+pub fn intensity_label(i: f32) -> &'static str {
+    if i < 0.2 {
+        ts("Calmo")
+    } else if i < 0.4 {
+        ts("Morbido")
+    } else if i < 0.6 {
+        ts("Medio")
+    } else if i < 0.8 {
+        ts("Energico")
+    } else {
+        ts("Esplosivo")
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Section {
+    pub start: f64,
+    pub end: f64,
+    pub kind: SectionKind,
+    pub label: String,
+    /// 0..1
+    pub intensity: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum HitKind {
+    Blinder,
+    Strobe,
+    Flash,
+    Blackout,
+}
+
+impl HitKind {
+    pub const ALL: [HitKind; 4] = [HitKind::Blinder, HitKind::Strobe, HitKind::Flash, HitKind::Blackout];
+    pub fn label(self) -> &'static str {
+        match self {
+            HitKind::Blinder => ts("Accecatori"),
+            HitKind::Strobe => ts("Strobo"),
+            HitKind::Flash => ts("Flash bianco totale"),
+            HitKind::Blackout => ts("Blackout (stacco)"),
+        }
+    }
+    pub fn color(self) -> [u8; 3] {
+        match self {
+            HitKind::Blinder => [255, 200, 120],
+            HitKind::Strobe => [230, 230, 255],
+            HitKind::Flash => [255, 255, 255],
+            HitKind::Blackout => [40, 40, 40],
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Hit {
+    pub time: f64,
+    pub kind: HitKind,
+    pub duration: f64,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Song {
+    pub name: String,
+    pub tracks: Vec<TrackInfo>,
+    pub analysis: Option<Analysis>,
+    pub sections: Vec<Section>,
+    pub cues: Vec<Cue>,
+    pub hits: Vec<Hit>,
+    /// MIDI Program Change that selects this song in live (0..127).
+    pub program: u8,
+}
+
+impl Song {
+    pub fn new(name: &str, program: u8) -> Song {
+        Song {
+            name: name.to_string(),
+            tracks: vec![],
+            analysis: None,
+            sections: vec![],
+            cues: vec![],
+            hits: vec![],
+            program,
+        }
+    }
+    pub fn duration(&self) -> f64 {
+        match &self.analysis {
+            Some(a) => a.duration.max(1.0),
+            // not analysed (e.g. an empty song): room for the scenes and the hits
+            None => {
+                let last = self.cues.iter().map(|c| c.time).chain(self.hits.iter().map(|h| h.time + h.duration)).fold(0.0, f64::max);
+                (last + 60.0).max(600.0)
+            }
+        }
+    }
+    pub fn sort(&mut self) {
+        self.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+        self.hits.sort_by(|a, b| a.time.total_cmp(&b.time));
+        self.sections.sort_by(|a, b| a.start.total_cmp(&b.start));
+    }
+    pub fn section_at(&self, t: f64) -> Option<usize> {
+        self.sections.iter().position(|s| t >= s.start && t < s.end)
+    }
+}

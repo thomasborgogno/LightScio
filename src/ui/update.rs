@@ -2,7 +2,6 @@
 //! banner when a new version exists, download + install.
 
 use crate::app::*;
-#[allow(unused_imports)]
 use crate::i18n::{t, ts};
 use crate::update::{self, ReleaseInfo};
 use egui::{Color32, RichText};
@@ -66,7 +65,7 @@ impl App {
             return;
         }
         let due = if self.update.last_failed {
-            self.update.last_auto_try.map_or(true, |t| t.elapsed().as_secs() >= 10 * 60)
+            self.update.last_auto_try.is_none_or(|t| t.elapsed().as_secs() >= 10 * 60)
         } else {
             self.since_last_success() >= 12 * 3600
         };
@@ -77,57 +76,72 @@ impl App {
 
     pub fn poll_update(&mut self, ctx: &egui::Context) {
         self.periodic_update_check();
-        if let Some(rx) = &self.update.rx {
-            if let Ok(r) = rx.try_recv() {
-                self.update.rx = None;
-                self.update.last_failed = r.is_err();
-                if r.is_ok() {
-                    self.prefs.last_update_check = now_secs();
-                }
-                match r {
-                    Ok(Some(info)) => {
-                        let skipped = !self.update.manual && self.prefs.skip_version == info.version;
-                        self.update.message = crate::i18n::t(&format!("È disponibile la versione {}", info.version));
-                        if !skipped {
-                            self.update.dismissed = false;
-                            self.update.available = Some(info);
-                        }
+        let checked = self.update.rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(r) => Some(r),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(ts("il controllo si è interrotto in modo imprevisto").to_string())),
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(r) = checked {
+            self.update.rx = None;
+            self.update.last_failed = r.is_err();
+            if r.is_ok() {
+                self.prefs.last_update_check = now_secs();
+            }
+            match r {
+                Ok(Some(info)) => {
+                    let skipped = !self.update.manual && self.prefs.skip_version == info.version;
+                    self.update.message = crate::i18n::t(&format!("È disponibile la versione {}", info.version));
+                    if !skipped {
+                        self.update.dismissed = false;
+                        self.update.available = Some(info);
                     }
-                    Ok(None) => self.update.message = crate::i18n::t(&format!("Hai già l'ultima versione ({}).", update::current_version())),
-                    Err(e) => {
-                        self.update.message = crate::i18n::t(&format!("Controllo aggiornamenti non riuscito: {e}"));
-                        if self.update.manual {
-                            self.status = self.update.message.clone();
-                        }
+                }
+                Ok(None) => self.update.message = crate::i18n::t(&format!("Hai già l'ultima versione ({}).", update::current_version())),
+                Err(e) => {
+                    self.update.message = crate::i18n::t(&format!("Controllo aggiornamenti non riuscito: {e}"));
+                    if self.update.manual {
+                        self.status = self.update.message.clone();
                     }
                 }
             }
         }
-        if let Some(rx) = &self.update.dl_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.update.dl_rx = None;
-                self.update.dl_progress = None;
-                match r.and_then(|p| update::launch_installer(&p).map(|_| p)) {
-                    Ok(p) => {
-                        if cfg!(target_os = "windows") {
-                            self.status = ts("Installo l'aggiornamento: LightSciò si riapre da solo al termine.").into();
-                            // save the project first, then close so the installer can replace the program
-                            if self.path.is_some() {
-                                self.save(false);
-                            }
-                            self.force_close = true;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        } else if cfg!(target_os = "macos") {
-                            self.update.message = ts("Si è aperta l'immagine disco: trascina LightSciò nella cartella Applicazioni, sostituendo la versione vecchia, poi riapri l'app.").into();
-                            self.status = self.update.message.clone();
-                        } else {
-                            self.update.message = crate::i18n::t(&format!("Scaricato in {}", p.display()));
-                        }
+        let downloaded = self.update.dl_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(r) => Some(r),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(ts("il download si è interrotto in modo imprevisto").to_string())),
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(r) = downloaded {
+            self.update.dl_rx = None;
+            self.update.dl_progress = None;
+            let r = r.and_then(|p| {
+                // on Windows the app closes for the installer: the project must be safe first
+                if cfg!(target_os = "windows") && self.is_dirty() {
+                    if self.path.is_none() {
+                        return Err(ts("Salva prima il progetto: per installare l'aggiornamento l'app si chiude").to_string());
                     }
-                    Err(e) => {
-                        self.update.message = crate::i18n::t(&format!("Aggiornamento non riuscito: {e}"));
+                    self.save(false);
+                    if self.is_dirty() {
+                        return Err(ts("Non riesco a salvare il progetto: aggiornamento annullato").to_string());
+                    }
+                }
+                update::launch_installer(&p).map(|_| p)
+            });
+            match r {
+                Ok(p) => {
+                    if cfg!(target_os = "windows") {
+                        self.status = ts("Installo l'aggiornamento: LightSciò si riapre da solo al termine.").into();
+                        self.force_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else if cfg!(target_os = "macos") {
+                        self.update.message = ts("Si è aperta l'immagine disco: trascina LightSciò nella cartella Applicazioni, sostituendo la versione vecchia, poi riapri l'app.").into();
                         self.status = self.update.message.clone();
+                    } else {
+                        self.update.message = crate::i18n::t(&format!("Scaricato in {}", p.display()));
                     }
+                }
+                Err(e) => {
+                    self.update.message = crate::i18n::t(&format!("Aggiornamento non riuscito: {e}"));
+                    self.status = self.update.message.clone();
                 }
             }
         }

@@ -55,7 +55,7 @@ pub fn draw_patch(
     let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
     let label_w = 34.0;
     let cw = ((outer.width() - label_w) / COLS as f32).max(8.0);
-    let chh = (outer.height() / ROWS as f32).clamp(16.0, cw * 1.6);
+    let chh = (outer.height() / ROWS as f32).clamp(16.0, (cw * 1.6).max(16.0));
     let grid = Rect::from_min_size(pos2(outer.left() + label_w, outer.top()), vec2(cw * COLS as f32, chh * ROWS as f32));
     let resp = ui.interact(grid, ui.id().with("patch_grid"), Sense::click_and_drag());
 
@@ -259,8 +259,8 @@ pub fn summary(project: &Project, catalog: &[FixtureDef], drag: &Option<PatchDra
     for f in &project.fixtures {
         let n = project.def(catalog, &f.def_id).map(|d| d.footprint()).unwrap_or(1) as usize;
         let a = (f.address as usize).max(1) - 1;
-        for c in a..(a + n).min(512) {
-            used[c] = true;
+        for u in used.iter_mut().take((a + n).min(512)).skip(a) {
+            *u = true;
         }
     }
     let n = used.iter().filter(|x| **x).count();

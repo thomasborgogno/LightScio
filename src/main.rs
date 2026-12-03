@@ -9,25 +9,15 @@ mod catalog;
 mod demo;
 mod dmx;
 mod engine;
+mod files;
 mod i18n;
+mod jobs;
 mod live;
 mod midi;
-mod lanes;
 mod model;
 mod ofl;
-mod patch;
 mod relink;
-mod stage;
-mod ui_analysis;
-mod ui_convert;
-mod ui_faders;
-mod ui_fixture_info;
-mod ui_live;
-mod ui_positions;
-mod ui_rig;
-mod ui_show;
-mod ui_songs;
-mod ui_update;
+mod ui;
 mod update;
 
 use std::path::PathBuf;
@@ -91,7 +81,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--dump-demo") {
-        let (p, _, _) = app::demo_project();
+        let (p, _, _) = files::demo_project();
         for s in &p.songs {
             let (bytes, list) = midi::export_song(s, &p.settings);
             let _ = std::fs::create_dir_all("shots");

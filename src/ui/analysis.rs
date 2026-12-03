@@ -3,9 +3,8 @@
 //! on the tracks before the show is generated.
 
 use crate::app::*;
-#[allow(unused_imports)]
-use crate::i18n::{t, ts};
-use crate::lanes::{self, Lane};
+use crate::i18n::ts;
+use crate::ui::lanes::{self, Lane};
 use crate::model::*;
 use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind};
 use std::sync::Arc;
@@ -138,7 +137,7 @@ impl App {
         }
 
         // ---------------- selected part
-        let mut sec_act: Option<crate::ui_songs::SecAct> = None;
+        let mut sec_act: Option<crate::ui::songs::SecAct> = None;
         let mut del_sec = false;
         ui.horizontal(|ui| {
             let si = self.song;
@@ -163,16 +162,16 @@ impl App {
                     ui.label(intensity_label(s.intensity));
                     ui.label(RichText::new(crate::i18n::t(&format!("battute {}–{}", a.bar_number(s.start + 0.01), a.bar_number(s.end - 0.01)))).monospace());
                     if ui.button(ts("▶ Ascolta la parte")).clicked() {
-                        sec_act = Some(crate::ui_songs::SecAct::Play(s.start, s.end));
+                        sec_act = Some(crate::ui::songs::SecAct::Play(s.start, s.end));
                     }
                     if ui.button(ts("⇥ Ascolta l'attacco")).on_hover_text(ts("Da una battuta prima a una dopo l'inizio della parte")).clicked() {
-                        sec_act = Some(crate::ui_songs::SecAct::Play((s.start - bar).max(0.0), s.start + bar));
+                        sec_act = Some(crate::ui::songs::SecAct::Play((s.start - bar).max(0.0), s.start + bar));
                     }
                     if ui.add_enabled(i + 1 < nsec, egui::Button::new(ts("⊕ Unisci alla successiva"))).clicked() {
-                        sec_act = Some(crate::ui_songs::SecAct::Merge(i));
+                        sec_act = Some(crate::ui::songs::SecAct::Merge(i));
                     }
                     if ui.button(ts("✂ Dividi al punto di ascolto")).clicked() {
-                        sec_act = Some(crate::ui_songs::SecAct::SplitAt(t_now));
+                        sec_act = Some(crate::ui::songs::SecAct::SplitAt(t_now));
                     }
                     if ui.add_enabled(nsec > 1, egui::Button::new("🗑")).on_hover_text(ts("Elimina la parte (si unisce alla precedente)")).clicked() {
                         del_sec = true;
@@ -382,7 +381,7 @@ impl App {
                     acts.push(EAct::View((anchor - ((p.x - x0) / npps) as f64).max(0.0), npps));
                 }
             } else {
-                let d = if overflow { scroll.x } else if scroll.x.abs() > scroll.y.abs() { scroll.x } else { scroll.y };
+                let d = if overflow || scroll.x.abs() > scroll.y.abs() { scroll.x } else { scroll.y };
                 if d.abs() > 0.0 {
                     acts.push(EAct::View((start - (d / pps) as f64).max(0.0), pps));
                 }
@@ -567,8 +566,8 @@ impl App {
                         }
                     }
                 }
-                EAct::Split(t) => self.section_action(crate::ui_songs::SecAct::SplitAt(t)),
-                EAct::Merge(i) => self.section_action(crate::ui_songs::SecAct::Merge(i)),
+                EAct::Split(t) => self.section_action(crate::ui::songs::SecAct::SplitAt(t)),
+                EAct::Merge(i) => self.section_action(crate::ui::songs::SecAct::Merge(i)),
             }
         }
     }

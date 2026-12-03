@@ -869,3 +869,17 @@ Brano a tempo libero (scheda Brani e analisi): niente griglia delle battute né 
 ⌛ tempo libero · ~{} BPM ||| ⌛ free tempo · ~{0} BPM
 Da {} a {} ||| From {0} to {1}
 Clicca una parte per modificarla · trascina i bordi delle parti · doppio clic su una parte: dividila ||| Click a part to edit it · drag the borders of the parts · double click on a part: split it
+
+# ---------------- review fixes: confirmations and errors
+Ci sono modifiche non salvate al progetto. Vuoi salvarle prima di continuare? ||| There are unsaved changes in the project. Do you want to save them before continuing?
+💾 Salva e continua ||| 💾 Save and continue
+Continua senza salvare ||| Continue without saving
+Elimina il brano ||| Delete the song
+Eliminare «{}»? Si perdono analisi, scene e colpi del brano. ||| Delete "{0}"? The song's analysis, scenes and hits are lost.
+Non riesco a salvare il progetto: aggiornamento annullato ||| Cannot save the project: update cancelled
+Salva prima il progetto: per installare l'aggiornamento l'app si chiude ||| Save the project first: the app closes to install the update
+«{}» si è interrotto in modo imprevisto ||| "{0}" stopped unexpectedly
+il controllo si è interrotto in modo imprevisto ||| the check stopped unexpectedly
+il download si è interrotto in modo imprevisto ||| the download stopped unexpectedly
+il processo si è interrotto in modo imprevisto ||| the process stopped unexpectedly
+Cantante ||| Singer

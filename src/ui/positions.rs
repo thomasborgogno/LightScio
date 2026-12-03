@@ -4,10 +4,9 @@
 //! the scenes recall a position for a group (never the automatic generators).
 
 use crate::app::*;
-#[allow(unused_imports)]
 use crate::i18n::{t, ts};
 use crate::model::*;
-use crate::stage;
+use crate::ui::stage;
 use egui::{Color32, RichText};
 
 /// Pan / tilt step of the nudge buttons (degrees).

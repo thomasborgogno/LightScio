@@ -6,6 +6,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Metronome clicks: (time in seconds, is a downbeat).
+pub type Beats = Arc<Vec<(f64, bool)>>;
+
 struct PlayerShared {
     buf: Mutex<Option<Arc<AudioBuf>>>,
     /// Position in buffer frames (f64 bits).
@@ -15,7 +18,7 @@ struct PlayerShared {
     /// Set by the audio thread when the output device stops working.
     dead: AtomicBool,
     /// Metronome clicks (time, is_downbeat) mixed into the preview when enabled.
-    metro: Mutex<Option<Arc<Vec<(f64, bool)>>>>,
+    metro: Mutex<Option<Beats>>,
     metro_on: AtomicBool,
 }
 
@@ -106,7 +109,7 @@ impl Player {
         }
         self.sh.playing.store(true, Ordering::Relaxed);
     }
-    pub fn set_metronome(&self, beats: Option<Arc<Vec<(f64, bool)>>>) {
+    pub fn set_metronome(&self, beats: Option<Beats>) {
         if let Ok(mut g) = self.sh.metro.lock() {
             *g = beats;
         }
@@ -159,7 +162,8 @@ impl Player {
                     match buf {
                         Some(b) => {
                             let step = b.sr as f64 / dev_sr;
-                            let mut pos = f64::from_bits(sh.pos.load(Ordering::Relaxed));
+                            let start_bits = sh.pos.load(Ordering::Relaxed);
+                            let mut pos = f64::from_bits(start_bits);
                             let metro = if sh.metro_on.load(Ordering::Relaxed) {
                                 sh.metro.try_lock().ok().and_then(|g| g.clone())
                             } else {
@@ -189,7 +193,8 @@ impl Player {
                                 }
                                 pos += step;
                             }
-                            sh.pos.store(pos.to_bits(), Ordering::Relaxed);
+                            // a seek made meanwhile by the window must not be overwritten
+                            let _ = sh.pos.compare_exchange(start_bits, pos.to_bits(), Ordering::Relaxed, Ordering::Relaxed);
                         }
                         None => {
                             for s in data.iter_mut() {

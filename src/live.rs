@@ -11,6 +11,9 @@ pub const NOTE_STOP: u8 = 121;
 pub const NOTE_BLACKOUT: u8 = 122;
 pub const MAX_CUE_NOTE: u8 = 119;
 
+/// Moving heads at a saved position being edited: (fixture id, pan, tilt) each, and whether they are lit.
+pub type AimPreview = (Vec<(u32, f32, f32)>, bool);
+
 #[derive(Clone, Debug)]
 pub struct Transport {
     pub song: usize,
@@ -91,9 +94,11 @@ pub struct Shared {
     /// Channels set by hand in the "Canali" panel (override the show).
     pub manual: crate::engine::Manual,
     /// Moving heads shown at a saved position being edited: (fixture id, pan, tilt), lit.
-    pub aim_preview: Option<(Vec<(u32, f32, f32)>, bool)>,
+    pub aim_preview: Option<AimPreview>,
     /// Master intensity received by MIDI CC7, picked up by the window.
     pub pending_master: Option<f32>,
+    /// Master intensity used by the output (the project value, or the last CC7).
+    pub master: f32,
 }
 
 pub type SharedHandle = Arc<Mutex<Shared>>;
@@ -102,6 +107,7 @@ impl Shared {
     pub fn new(project: Project) -> SharedHandle {
         let protocol = project.settings.dmx_protocol;
         let fps = project.settings.dmx_fps;
+        let master = project.settings.master;
         Arc::new(Mutex::new(Shared {
             project: Arc::new(project),
             transport: Transport::default(),
@@ -118,6 +124,7 @@ impl Shared {
             manual: Default::default(),
             aim_preview: None,
             pending_master: None,
+            master,
         }))
     }
     pub fn log(&mut self, s: String) {
@@ -134,7 +141,9 @@ impl Shared {
             return;
         }
         let status = msg[0];
-        self.last_midi = Some(at);
+        if status != 0xF8 && status != 0xFE {
+            self.last_midi = Some(at);
+        }
         match status {
             0xF8 => {
                 self.midi_clock_count += 1;
@@ -146,7 +155,7 @@ impl Shared {
                 return;
             }
             0xFB => {
-                let p = self.transport.anchor_pos;
+                let p = self.transport.pos();
                 self.transport.play_from(p, at, true);
                 self.log("MIDI Continue → riprende".into());
                 return;
@@ -190,6 +199,11 @@ impl Shared {
             }
             0x90 if msg.len() >= 3 && msg[2] > 0 => {
                 let note = msg[1];
+                if note == NOTE_BLACKOUT {
+                    self.blackout = !self.blackout;
+                    self.log(format!("Nota {note} → blackout {}", if self.blackout { "ON" } else { "OFF" }));
+                    return;
+                }
                 let si = self.transport.song;
                 let Some(song) = self.project.songs.get(si) else {
                     self.log(format!("Nota {note}: nessun brano selezionato"));
@@ -205,10 +219,7 @@ impl Shared {
                         self.transport.stop(true);
                         self.log(format!("Nota {note} → stop"));
                     }
-                    NOTE_BLACKOUT => {
-                        self.blackout = !self.blackout;
-                        self.log(format!("Nota {note} → blackout {}", if self.blackout { "ON" } else { "OFF" }));
-                    }
+                    NOTE_BLACKOUT => {}
                     n if n <= MAX_CUE_NOTE => {
                         if let Some(c) = song.cues.get(n as usize) {
                             let (t, name) = (c.time, c.name.clone());
@@ -227,9 +238,7 @@ impl Shared {
                 // CC 7 = master intensity (handy from a pedal / controller)
                 if msg[1] == 7 {
                     let m = msg[2] as f32 / 127.0;
-                    let mut p = (*self.project).clone();
-                    p.settings.master = m;
-                    self.project = Arc::new(p);
+                    self.master = m;
                     self.pending_master = Some(m);
                     self.log(format!("CC7 → master {}%", (msg[2] as u32 * 100) / 127));
                 }
@@ -243,4 +252,10 @@ fn chrono_like() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let s = (now / 1000) % 86400;
     format!("{:02}:{:02}:{:02}.{:03}", s / 3600, (s / 60) % 60, s % 60, now % 1000)
+}
+
+/// Lock the shared state even if another thread panicked while holding it:
+/// the DMX output and the MIDI input must keep working during a show.
+pub fn lock(shared: &SharedHandle) -> std::sync::MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(|e| e.into_inner())
 }

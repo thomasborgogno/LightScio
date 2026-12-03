@@ -1,0 +1,187 @@
+//! Fixtures on stage: groups, saved moving-head positions, placement and the stage itself.
+
+use super::*;
+use crate::i18n::ts;
+use serde::{Deserialize, Serialize};
+
+/// Kind of a fixture group: tells the automatic show and the hits what the
+/// group is for (several groups can be of the same kind).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum GroupKind {
+    FrontWash,
+    BackWash,
+    Blinders,
+    HeadsFront,
+    HeadsBack,
+    Strobes,
+    Bars,
+    Extra,
+}
+
+impl GroupKind {
+    pub const ALL: [GroupKind; 8] = [
+        GroupKind::FrontWash,
+        GroupKind::BackWash,
+        GroupKind::Blinders,
+        GroupKind::HeadsFront,
+        GroupKind::HeadsBack,
+        GroupKind::Strobes,
+        GroupKind::Bars,
+        GroupKind::Extra,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            GroupKind::FrontWash => ts("Wash frontale"),
+            GroupKind::BackWash => ts("Controluce (PAR dietro)"),
+            GroupKind::Blinders => ts("Accecatori"),
+            GroupKind::HeadsFront => ts("Teste mobili davanti"),
+            GroupKind::HeadsBack => ts("Teste mobili dietro"),
+            GroupKind::Strobes => ts("Strobo"),
+            GroupKind::Bars => ts("Barre LED"),
+            GroupKind::Extra => ts("Altro"),
+        }
+    }
+    pub fn idx(self) -> usize {
+        GroupKind::ALL.iter().position(|g| *g == self).unwrap_or(0)
+    }
+}
+
+/// A group of fixtures the show is programmed on. The first ones (ids 0..8)
+/// are the default groups, one per kind, so older shows keep working.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct GroupDef {
+    /// Index of the group's look in every cue.
+    pub id: u32,
+    /// Empty: the name of the kind (follows the language).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub kind: GroupKind,
+}
+
+impl GroupDef {
+    pub fn label(&self) -> String {
+        if self.name.trim().is_empty() {
+            self.kind.label().to_string()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+pub fn default_groups() -> Vec<GroupDef> {
+    GroupKind::ALL.iter().enumerate().map(|(i, k)| GroupDef { id: i as u32, name: String::new(), kind: *k }).collect()
+}
+
+/// Group ids are below this (a damaged file cannot ask for a huge number of looks).
+pub const MAX_GROUPS: u32 = 256;
+
+/// Group of a fixture: a group id, or (older files) the name of a kind.
+fn de_group<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Any {
+        Id(u32),
+        Kind(GroupKind),
+    }
+    Ok(match Any::deserialize(d)? {
+        Any::Id(i) => i.min(MAX_GROUPS - 1),
+        Any::Kind(k) => k.idx() as u32,
+    })
+}
+
+/// Where one moving head points in a saved position.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Aim {
+    pub fixture: u32,
+    pub pan: f32,
+    /// Degrees from vertical, + = towards the audience.
+    pub tilt: f32,
+    /// Point on stage it was aimed at by clicking (x, depth, height), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<[f32; 3]>,
+}
+
+/// A named position for moving heads ("Cantante", "X in aria"…), valid for the
+/// whole show: scenes recall it by id.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct AimPosition {
+    pub id: u32,
+    pub name: String,
+    pub aims: Vec<Aim>,
+}
+
+impl AimPosition {
+    pub fn aim(&self, fixture: u32) -> Option<&Aim> {
+        self.aims.iter().find(|a| a.fixture == fixture)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct FixtureInstance {
+    pub id: u32,
+    pub def_id: String,
+    pub name: String,
+    /// DMX start address 1..=512
+    pub address: u16,
+    /// Position in meters: x = left(-)/right(+) seen from the audience,
+    /// y = depth (0 = front edge, grows towards the back), z = height.
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// Hanging upside down from a truss.
+    pub hanging: bool,
+    /// Id of the group (see `Project::groups`).
+    #[serde(deserialize_with = "de_group")]
+    pub group: u32,
+    /// Static aim (for non-moving fixtures) / home pan for moving heads, degrees.
+    #[serde(default)]
+    pub aim_pan: f32,
+    /// Degrees away from the vertical, positive = towards the audience.
+    #[serde(default)]
+    pub aim_tilt: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Stage {
+    pub width: f32,
+    pub depth: f32,
+    pub truss_front: f32,
+    pub truss_back: f32,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Stage { width: 10.0, depth: 6.0, truss_front: 4.5, truss_back: 5.0 }
+    }
+}
+
+impl FixtureInstance {
+    pub fn id_def(&self) -> String {
+        self.def_id.clone()
+    }
+}
+
+
+pub fn auto_group(kind: FixtureKind, y: f32, depth: f32) -> GroupKind {
+    let back = y > depth * 0.45;
+    match kind {
+        FixtureKind::Blinder => GroupKind::Blinders,
+        FixtureKind::Strobe => GroupKind::Strobes,
+        FixtureKind::LedBar => GroupKind::Bars,
+        FixtureKind::Par => {
+            if back {
+                GroupKind::BackWash
+            } else {
+                GroupKind::FrontWash
+            }
+        }
+        FixtureKind::MovingBeam | FixtureKind::MovingSpot | FixtureKind::MovingWash => {
+            if back {
+                GroupKind::HeadsBack
+            } else {
+                GroupKind::HeadsFront
+            }
+        }
+        FixtureKind::Other => GroupKind::Extra,
+    }
+}

@@ -84,11 +84,8 @@ pub fn spawn(shared: SharedHandle) {
             let mut retry_at = Instant::now();
             loop {
                 let frame_start = Instant::now();
-                let (project, t, song_idx, blackout, identify, want, proto, fps, test, manual, aims) = {
-                    let mut s = match shared.lock() {
-                        Ok(s) => s,
-                        Err(_) => return,
-                    };
+                let (project, t, song_idx, blackout, identify, want, proto, fps, test, manual, aims, master) = {
+                    let mut s = crate::live::lock(&shared);
                     let ident = match &s.identify {
                         Some((ids, at)) if at.elapsed() < Duration::from_secs(3) => Some(ids.clone()),
                         Some(_) => {
@@ -109,6 +106,7 @@ pub fn spawn(shared: SharedHandle) {
                         s.test_channels.clone(),
                         s.manual.clone(),
                         s.aim_preview.clone(),
+                        s.master,
                     )
                 };
                 let song = project.songs.get(song_idx);
@@ -121,11 +119,10 @@ pub fn spawn(shared: SharedHandle) {
                     t,
                     blackout,
                     identify,
+                    master,
                 });
                 if let (true, Some((aims, light))) = (plain, &aims) {
-                    engine::apply_aims(&project, &mut frame.states, aims, *light);
-                    // the position being edited wins over the scene's hand-set pan/tilt
-                    frame.exact.values.retain(|(id, _), _| !aims.iter().any(|a| a.0 == *id));
+                    engine::apply_aims_frame(&project, &catalog, &mut frame, aims, *light);
                 }
                 let mut uni = engine::frame_universe(&project, &catalog, &frame);
                 if plain {
@@ -179,7 +176,8 @@ pub fn spawn(shared: SharedHandle) {
                         }
                     }
                 }
-                if let Ok(mut s) = shared.lock() {
+                {
+                    let mut s = crate::live::lock(&shared);
                     s.universe = uni;
                     if sent {
                         s.dmx_frames += 1;

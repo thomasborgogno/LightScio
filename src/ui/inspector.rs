@@ -1,0 +1,482 @@
+//! The inspector of the Show tab (right panel): the selected part, hit or scene
+//! with the look of every group of lights.
+
+use crate::app::*;
+use crate::autoshow;
+use crate::i18n::{t, ts};
+use crate::model::*;
+use crate::ui::c32;
+use egui::{vec2, Color32, RichText, Sense};
+
+const RATES: [(f32, &str); 7] = [
+    (0.25, "1/4 di battito"),
+    (0.5, "1/2 battito"),
+    (1.0, "1 battito"),
+    (2.0, "2 battiti"),
+    (4.0, "1 battuta"),
+    (8.0, "2 battute"),
+    (16.0, "4 battute"),
+];
+const MOVE_RATES: [(f32, &str); 6] =
+    [(1.0, "1 battito"), (2.0, "2 battiti"), (4.0, "1 battuta"), (8.0, "2 battute"), (16.0, "4 battute"), (32.0, "8 battute")];
+const SWATCHES: [[u8; 3]; 12] = [
+    [255, 0, 0],
+    [255, 90, 0],
+    [255, 180, 0],
+    [255, 255, 255],
+    [255, 214, 170],
+    [0, 255, 60],
+    [0, 255, 200],
+    [0, 160, 255],
+    [0, 40, 255],
+    [120, 0, 255],
+    [220, 0, 255],
+    [255, 0, 120],
+];
+
+/// A group as the scene inspector shows it.
+struct GroupRow {
+    id: u32,
+    name: String,
+    /// Lights in the group.
+    count: usize,
+    moving: bool,
+    /// Saved positions that cover some of its heads: (id, name).
+    positions: Vec<(u32, String)>,
+}
+
+fn rate_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut f32, opts: &[(f32, &'static str)]) {
+    let cur = opts.iter().min_by(|a, b| (a.0 - *v).abs().total_cmp(&(b.0 - *v).abs())).map(|x| x.1).unwrap_or("");
+    egui::ComboBox::from_id_salt(id).selected_text(ts(cur)).width(110.0).show_ui(ui, |ui| {
+        for (r, l) in opts {
+            ui.selectable_value(v, *r, ts(l));
+        }
+    });
+}
+
+impl App {
+    pub fn inspector(&mut self, ui: &mut egui::Ui) {
+        match self.sel {
+            Sel::Cue(i) => self.inspect_cue(ui, i),
+            Sel::Section(i) => self.inspect_section(ui, i),
+            Sel::Hit(i) => self.inspect_hit(ui, i),
+            Sel::None => {
+                ui.heading(ts("Come si usa"));
+                ui.label(ts("• La riga «Parti» mostra strofe, ritornelli, stacchi… riconosciuti dall'analisi. Clicca una parte per modificarla, trascina il bordo per spostarla."));
+                ui.label(ts("• Ogni «Scena» definisce colori, intensità, effetti e movimenti di ogni gruppo di fari fino alla scena successiva. Ogni scena diventa una nota MIDI."));
+                ui.label(ts("• I «Colpi» sono accenti sopra la scena: accecatori, strobo, flash, blackout negli stacchi."));
+                ui.label(ts("• Premi ▶ per l'anteprima con l'audio delle tracce."));
+                ui.separator();
+                if let Some(s) = self.cur_song() {
+                    if let Some(a) = &s.analysis {
+                        ui.label(RichText::new(&s.name).strong());
+                        ui.label(crate::i18n::t(&format!("{:.1} BPM · {}/4 · {}", a.bpm, a.beats_per_bar, a.character)));
+                        ui.label(crate::i18n::t(&format!("{} parti, {} scene, {} colpi", s.sections.len(), s.cues.len(), s.hits.len())));
+                    }
+                }
+            }
+        }
+    }
+
+    fn inspect_section(&mut self, ui: &mut egui::Ui, i: usize) {
+        let ana = self.cur_song().and_then(|s| s.analysis.clone()).unwrap_or_default();
+        let mut regen = false;
+        let mut jump = None;
+        let mut edit: Option<Section> = None;
+        {
+            let Some(s) = self.cur_song_mut() else { return };
+            let Some(sec) = s.sections.get_mut(i) else { return };
+            let before = sec.clone();
+            ui.heading(ts("Parte del brano"));
+            ui.horizontal(|ui| {
+                ui.label(ts("Nome"));
+                ui.text_edit_singleline(&mut sec.label);
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Tipo"));
+                egui::ComboBox::from_id_salt("sec_kind").selected_text(sec.kind.label()).show_ui(ui, |ui| {
+                    for k in SectionKind::ALL {
+                        ui.selectable_value(&mut sec.kind, k, k.label());
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Intensità"));
+                ui.add(egui::Slider::new(&mut sec.intensity, 0.0..=1.0).show_value(false));
+                ui.label(intensity_label(sec.intensity));
+            });
+            if ana.free_time {
+                ui.label(crate::i18n::t(&format!("Da {} a {}", fmt_time(sec.start), fmt_time(sec.end))));
+            } else {
+                ui.label(crate::i18n::t(&format!(
+                    "Da {} (battuta {}) a {} — {:.0} battute",
+                    fmt_time(sec.start),
+                    ana.bar_beat(sec.start),
+                    fmt_time(sec.end),
+                    ((sec.end - sec.start) / ana.bar_len().max(0.1)).round()
+                )));
+            }
+            ui.add_space(6.0);
+            if ui.button(ts("▶ Ascolta da qui")).clicked() {
+                jump = Some(sec.start);
+            }
+            if ui.button(ts("✨ Rigenera le luci di questa parte")).on_hover_text(ts("Ricrea scene e colpi di questa parte secondo tipo e intensità")).clicked() {
+                regen = true;
+            }
+            if *sec != before {
+                edit = Some(before);
+            }
+        }
+        self.edit_undo(edit.is_some(), |s| {
+            if let (Some(b), Some(sec)) = (edit.clone(), s.sections.get_mut(i)) {
+                *sec = b;
+            }
+        });
+        if let Some(t) = jump {
+            self.seek(t);
+            self.play();
+        }
+        if regen {
+            self.push_undo();
+            let layout = autoshow::Layout::of(&self.project);
+            if let Some(s) = self.cur_song_mut() {
+                let (a, b) = (s.sections[i].start, s.sections[i].end);
+                let (cues, hits) = autoshow::generate(s, &layout);
+                s.cues.retain(|c| c.time < a - 1e-6 || c.time >= b - 1e-6);
+                s.cues.extend(cues.into_iter().filter(|c| c.time >= a - 1e-6 && c.time < b - 1e-6));
+                s.hits.retain(|h| h.time < a - 1e-6 || h.time >= b - 1e-6);
+                s.hits.extend(hits.into_iter().filter(|h| h.time >= a - 1e-6 && h.time < b - 1e-6));
+                s.sort();
+            }
+            self.status = ts("Luci della parte rigenerate").into();
+        }
+    }
+
+    fn inspect_hit(&mut self, ui: &mut egui::Ui, i: usize) {
+        let mut delete = false;
+        let mut edit: Option<(Hit, bool)> = None;
+        {
+            let Some(s) = self.cur_song_mut() else { return };
+            let Some(h) = s.hits.get_mut(i) else { return };
+            let before = h.clone();
+            ui.heading(ts("Colpo"));
+            egui::ComboBox::from_id_salt("hit_kind_edit").selected_text(h.kind.label()).show_ui(ui, |ui| {
+                for k in HitKind::ALL {
+                    ui.selectable_value(&mut h.kind, k, k.label());
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Istante (s)"));
+                ui.add(egui::DragValue::new(&mut h.time).speed(0.01).range(0.0..=10000.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Durata (s)"));
+                ui.add(egui::Slider::new(&mut h.duration, 0.02..=4.0).logarithmic(true));
+            });
+            ui.label(match h.kind {
+                HitKind::Blinder => ts("Gli accecatori sparano al massimo e poi si spengono rapidamente."),
+                HitKind::Strobe => ts("Gli strobo (o i PAR, se non ci sono strobo) lampeggiano per la durata."),
+                HitKind::Flash => ts("Tutti i fari fanno un flash bianco."),
+                HitKind::Blackout => ts("Tutto spento per la durata: ideale per gli stacchi."),
+            });
+            if ui.button(ts("🗑 Elimina colpo")).clicked() {
+                delete = true;
+            }
+            if *h != before {
+                let moved = h.time != before.time;
+                edit = Some((before, moved));
+            }
+        }
+        self.edit_undo(edit.is_some(), |s| {
+            if let (Some((b, _)), Some(h)) = (edit.clone(), s.hits.get_mut(i)) {
+                *h = b;
+            }
+        });
+        // the engine and the timeline need the hits in time order
+        if let Some((_, true)) = edit {
+            if let Some(s) = self.cur_song_mut() {
+                if let Some(h) = s.hits.get(i).cloned() {
+                    s.hits.sort_by(|a, b| a.time.total_cmp(&b.time));
+                    if let Some(j) = s.hits.iter().position(|x| *x == h) {
+                        self.sel = Sel::Hit(j);
+                    }
+                }
+            }
+        }
+        if delete {
+            self.delete_hit(i);
+        }
+    }
+
+    fn inspect_cue(&mut self, ui: &mut egui::Ui, i: usize) {
+        let groups: Vec<GroupRow> = self
+            .project
+            .groups
+            .iter()
+            .map(|g| {
+                let members: Vec<&FixtureInstance> = self.project.fixtures.iter().filter(|f| f.group == g.id).collect();
+                let moving = members.iter().any(|f| self.project.def(&self.catalog, &f.def_id).map(|d| d.kind.is_moving()).unwrap_or(false));
+                let positions = self
+                    .project
+                    .positions
+                    .iter()
+                    .filter(|p| members.iter().any(|f| p.aim(f.id).is_some()))
+                    .map(|p| (p.id, p.name.clone()))
+                    .collect();
+                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions }
+            })
+            .collect();
+        let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
+        let slots = self.project.look_slots();
+        let ana = self.cur_song().and_then(|s| s.analysis.clone()).unwrap_or_default();
+        let show_all = self.show_all_groups;
+        let mut delete = false;
+        let mut dup = false;
+        let mut jump = None;
+        let mut copy_prev = false;
+        let mut toggle_faders = false;
+        let mut release_channels = false;
+        let mut edit: Option<(Cue, (f64, String))> = None;
+        let faders_on = self.show_cue_faders;
+        {
+            let Some(s) = self.cur_song_mut() else { return };
+            let ncues = s.cues.len();
+            let Some(c) = s.cues.get_mut(i) else { return };
+            c.fix(slots);
+            let before = c.clone();
+            ui.heading(crate::i18n::t(&format!("Scena {i}")));
+            ui.horizontal(|ui| {
+                ui.label(ts("Nome"));
+                ui.text_edit_singleline(&mut c.name);
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Inizio (s)"));
+                ui.add(egui::DragValue::new(&mut c.time).speed(0.01).range(0.0..=10000.0));
+                if !ana.free_time {
+                    ui.label(crate::i18n::t(&format!("battuta {}", ana.bar_beat(c.time))));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Dissolvenza (s)"));
+                ui.add(egui::Slider::new(&mut c.fade, 0.0..=8.0));
+            });
+            ui.label(
+                RichText::new(if i <= crate::live::MAX_CUE_NOTE as usize {
+                    crate::i18n::t(&format!("Nota MIDI: {} ({})", i, crate::midi::note_name(i as u8)))
+                } else {
+                    ts("Oltre la scena 119 non c'è nota MIDI dedicata").to_string()
+                })
+                .color(Color32::from_rgb(150, 200, 255)),
+            );
+            ui.horizontal(|ui| {
+                if ui.button(ts("▶ Da qui")).clicked() {
+                    jump = Some(c.time);
+                }
+                if ui.button(ts("⧉ Duplica")).clicked() {
+                    dup = true;
+                }
+                if ui.add_enabled(i > 0, egui::Button::new(ts("⇐ Copia la precedente"))).clicked() {
+                    copy_prev = true;
+                }
+                if ui.button("🗑").on_hover_text(ts("Elimina scena")).clicked() {
+                    delete = true;
+                }
+            });
+            let _ = ncues;
+            // advanced: DMX channels set by hand in this scene
+            ui.horizontal_wrapped(|ui| {
+                let on = ui
+                    .add(egui::Button::selectable(faders_on, ts("🎚 Canali DMX della scena")))
+                    .on_hover_text(ts("Modalità avanzata: fader dei canali DMX per questa scena. Un canale impostato a mano vince su quello che la scena dà al suo gruppo."));
+                if on.clicked() {
+                    toggle_faders = true;
+                }
+                if !c.channels.is_empty() {
+                    let txt = if c.channels.len() == 1 { ts("1 canale fissato a mano").to_string() } else { t(&format!("{} canali fissati a mano", c.channels.len())) };
+                    ui.label(RichText::new(txt).color(Color32::from_rgb(255, 170, 40)));
+                    if ui.small_button(ts("Rilascia tutti")).on_hover_text(ts("Tutti i canali di questa scena tornano a seguire i gruppi")).clicked() {
+                        release_channels = true;
+                    }
+                }
+            });
+            ui.separator();
+            for GroupRow { id: gid, name: gname, count, moving, positions } in &groups {
+                if *count == 0 && !show_all {
+                    continue;
+                }
+                let Some(look) = c.looks.get_mut(*gid as usize) else { continue };
+                let col = look.colors.first().copied().unwrap_or([255, 255, 255]);
+                let title = RichText::new(crate::i18n::t(&format!("{}  ({} fari) — {}%", gname, count, (look.intensity * 100.0) as i32))).color(if look.intensity > 0.01 {
+                    c32(col)
+                } else {
+                    Color32::GRAY
+                });
+                let g = gid;
+                egui::CollapsingHeader::new(title).id_salt(("grp", *g)).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Intensità"));
+                        ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0));
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(ts("Colori"));
+                        let mut remove = None;
+                        let n = look.colors.len();
+                        for (k, c) in look.colors.iter_mut().enumerate() {
+                            ui.color_edit_button_srgb(c);
+                            if n > 1 && ui.small_button("×").clicked() {
+                                remove = Some(k);
+                            }
+                        }
+                        if let Some(k) = remove {
+                            look.colors.remove(k);
+                        }
+                        if look.colors.len() < 6 && ui.small_button("+").clicked() {
+                            let last = *look.colors.last().unwrap_or(&[255, 255, 255]);
+                            look.colors.push(last);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        for sw in SWATCHES {
+                            let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+                            ui.painter().rect_filled(r, 3.0, c32(sw));
+                            if resp.on_hover_text(ts("Clic: usa questo colore · Maiusc+clic: aggiungi")).clicked() {
+                                if ui.input(|i| i.modifiers.shift) {
+                                    look.colors.push(sw);
+                                } else {
+                                    look.colors = vec![sw];
+                                }
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Effetto"));
+                        egui::ComboBox::from_id_salt(("eff", *g)).selected_text(look.effect.label()).width(150.0).show_ui(ui, |ui| {
+                            for e in Effect::ALL {
+                                ui.selectable_value(&mut look.effect, e, e.label());
+                            }
+                        });
+                    });
+                    if !matches!(look.effect, Effect::Static | Effect::Off | Effect::Kick | Effect::Snare | Effect::Sparkle) {
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Velocità"));
+                            rate_combo(ui, ("rate", *g), &mut look.rate, &RATES);
+                        });
+                    }
+                    if *moving || show_all {
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Posizione"));
+                            let free = ts("— libera —");
+                            let cur = look.position.and_then(|id| pos_names.iter().find(|p| p.0 == id)).map(|p| p.1.clone()).unwrap_or_else(|| free.to_string());
+                            egui::ComboBox::from_id_salt(("pos", *g))
+                                .selected_text(cur)
+                                .width(150.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut look.position, None, free);
+                                    for (pid, pname) in positions {
+                                        ui.selectable_value(&mut look.position, Some(*pid), pname);
+                                    }
+                                })
+                                .response
+                                .on_hover_text(ts("Posizione salvata in «Fari e palco ▸ 🎯 Posizioni» (es. «Cantante»): le teste puntano lì; il movimento scelto si fa attorno a quel punto."));
+                        });
+                        if positions.is_empty() && look.position.is_none() {
+                            ui.label(RichText::new(ts("Nessuna posizione per queste teste: creale in «Fari e palco ▸ 🎯 Posizioni».")).size(10.5).color(Color32::GRAY));
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Movimento"));
+                            egui::ComboBox::from_id_salt(("mv", *g)).selected_text(look.movement.label()).width(150.0).show_ui(ui, |ui| {
+                                for m in Movement::ALL {
+                                    ui.selectable_value(&mut look.movement, m, m.label());
+                                }
+                            });
+                        });
+                        if look.movement != Movement::Still {
+                            ui.horizontal(|ui| {
+                                ui.label(ts("Ampiezza"));
+                                ui.add(egui::Slider::new(&mut look.move_size, 0.0..=1.0));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(ts("Ciclo"));
+                                rate_combo(ui, ("mrate", *g), &mut look.move_rate, &MOVE_RATES);
+                            });
+                            ui.checkbox(&mut look.mirror, ts("⇋ Specchia sinistra / destra"))
+                                .on_hover_text(ts("Le teste a sinistra del palco fanno lo stesso movimento ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra)"));
+                        }
+                        // with a position the tilt comes from it
+                        if look.position.is_none() {
+                            ui.horizontal(|ui| {
+                                ui.label(ts("Inclinazione"));
+                                ui.add(egui::Slider::new(&mut look.tilt, -40.0..=85.0).suffix("°"));
+                            });
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Sfasamento"));
+                        ui.add(egui::Slider::new(&mut look.spread, 0.0..=1.0));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Strobo"));
+                        ui.add(egui::Slider::new(&mut look.strobe, 0.0..=1.0));
+                    });
+                });
+            }
+            if *c != before {
+                edit = Some((before, (c.time, c.name.clone())));
+            }
+        }
+        self.edit_undo(edit.is_some(), |s| {
+            if let (Some((b, _)), Some(c)) = (edit.clone(), s.cues.get_mut(i)) {
+                *c = b;
+            }
+        });
+        // the engine, the timeline and the MIDI notes need the scenes in time order
+        if let Some((_, (time, name))) = &edit {
+            if let Some(s) = self.cur_song_mut() {
+                s.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+                if let Some(j) = s.cues.iter().position(|c| c.time == *time && c.name == *name) {
+                    self.sel = Sel::Cue(j);
+                }
+            }
+        }
+        ui.checkbox(&mut self.show_all_groups, ts("Mostra anche i gruppi senza fari"));
+        if toggle_faders {
+            self.show_cue_faders = !self.show_cue_faders;
+        }
+        if release_channels {
+            self.push_undo();
+            if let Some(c) = self.cur_song_mut().and_then(|s| s.cues.get_mut(i)) {
+                c.channels.clear();
+            }
+        }
+        if let Some(t) = jump {
+            self.seek(t);
+            self.play();
+        }
+        if copy_prev {
+            self.push_undo();
+            if let Some(s) = self.cur_song_mut() {
+                if i > 0 && i < s.cues.len() {
+                    s.cues[i].looks = s.cues[i - 1].looks.clone();
+                    s.cues[i].channels = s.cues[i - 1].channels.clone();
+                }
+            }
+        }
+        if dup {
+            self.push_undo();
+            let bar = ana.bar_len().max(0.5);
+            if let Some(s) = self.cur_song_mut() {
+                let mut c = s.cues[i].clone();
+                c.time += bar;
+                c.name = crate::i18n::t(&format!("{} (copia)", c.name));
+                let (t, n) = (c.time, c.name.clone());
+                s.cues.insert(i + 1, c);
+                s.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+                self.sel = Sel::Cue(s.cues.iter().position(|c| c.time == t && c.name == n).unwrap_or(i + 1));
+            }
+        }
+        if delete {
+            self.delete_cue(i);
+        }
+    }
+
+}

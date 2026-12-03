@@ -308,6 +308,7 @@ pub fn demo_tracks() -> Vec<TrackInfo> {
     .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn inst(p: &mut Project, def: &str, name: &str, x: f32, y: f32, z: f32, hanging: bool, group: GroupKind, aim_tilt: f32, addr: u16) {
     let id = p.next_id;
     p.next_id += 1;

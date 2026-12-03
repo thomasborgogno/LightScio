@@ -80,7 +80,7 @@ pub fn draw_grid(
         if is_anchor {
             local = 0;
         }
-        let phrase = local % 4 == 0;
+        let phrase = local.is_multiple_of(4);
         local += 1;
         if t < a || t > z {
             continue;

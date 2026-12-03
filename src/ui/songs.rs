@@ -1,7 +1,6 @@
 //! "Brani e analisi" tab: songs, multitrack import and analysis results.
 
 use crate::app::*;
-#[allow(unused_imports)]
 use crate::i18n::{t, ts};
 use crate::model::*;
 use egui::{Color32, RichText};
@@ -95,8 +94,11 @@ impl App {
                 } else if self.song == b {
                     self.song = a;
                 }
-                self.audio_for = None; self.auto_audio_tried = None; self.waves.clear();
-                self.player.set_buffer(None);
+                // undo steps and running jobs refer to songs by position
+                self.undo.clear();
+                self.invalidate_jobs();
+                self.reset_audio();
+                self.sync_transport_song();
             }
             if let Some(i) = pick {
                 self.select_song(i);
@@ -126,16 +128,10 @@ impl App {
                 self.select_song(i);
             }
             if !self.project.songs.is_empty() && ui.button(ts("🗑 Elimina il brano selezionato")).clicked() {
-                let i = self.song;
-                self.stop();
-                self.project.songs.remove(i);
-                self.undo.clear();
-                self.audio_for = None; self.auto_audio_tried = None; self.waves.clear();
-                self.player.set_buffer(None);
-                self.song = 0;
-                self.sel = Sel::None;
+                self.confirm_delete_song = Some(self.song);
             }
         });
+        self.ui_confirm_delete_song(ctx);
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let busy = self.job_running("Analisi") || self.job_running("Carico");
@@ -148,6 +144,7 @@ impl App {
             };
             let mut analyze = false;
             let mut add = false;
+            let mut tracks_changed = false;
             let mut relink = false;
             let mut gen_rules = false;
             let mut gen_claude = false;
@@ -199,7 +196,7 @@ impl App {
                         if ui.checkbox(&mut vis, "👁").on_hover_text(ts("Mostra la traccia negli editor")).changed() {
                             t.hidden = !vis;
                         }
-                        ui.label(RichText::new(&t.name).color(crate::lanes::role_color(t.role)));
+                        ui.label(RichText::new(&t.name).color(crate::ui::lanes::role_color(t.role)));
                         egui::ComboBox::from_id_salt(("role", i)).selected_text(t.role.label()).show_ui(ui, |ui| {
                             for r in TrackRole::ALL {
                                 ui.selectable_value(&mut t.role, r, r.label());
@@ -219,6 +216,7 @@ impl App {
                 });
                 if let Some(i) = remove {
                     song.tracks.remove(i);
+                    tracks_changed = true;
                 }
                 if ui
                     .button(ts("🔗 Ricollega tracce…"))
@@ -242,7 +240,13 @@ impl App {
                 let t = Self::pick_tracks();
                 if let Some(s) = self.project.songs.get_mut(si) {
                     s.tracks.extend(t);
+                    tracks_changed = true;
                 }
+            }
+            // the audio in memory and the waveforms follow the tracks of the song
+            if tracks_changed {
+                self.invalidate_jobs();
+                self.reset_audio();
             }
             // keyboard: Space = play/pause, Ctrl+Z = undo
             if ui.ctx().memory(|m| m.focused().is_none()) {
@@ -272,5 +276,43 @@ impl App {
                 self.start_claude(si);
             }
         });
+    }
+}
+impl App {
+    /// Deleting a song also deletes its analysis, scenes and hits: ask first.
+    fn ui_confirm_delete_song(&mut self, ctx: &egui::Context) {
+        let Some(i) = self.confirm_delete_song else { return };
+        let Some(name) = self.project.songs.get(i).map(|s| s.name.clone()) else {
+            self.confirm_delete_song = None;
+            return;
+        };
+        let (mut yes, mut no) = (false, false);
+        egui::Window::new(ts("Elimina il brano"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(t(&format!("Eliminare «{}»? Si perdono analisi, scene e colpi del brano.", name)));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    yes = ui.button(RichText::new(ts("🗑 Elimina")).strong()).clicked();
+                    no = ui.button(ts("Annulla")).clicked();
+                });
+            });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            no = true;
+        }
+        if yes {
+            self.stop();
+            self.project.songs.remove(i);
+            self.undo.clear();
+            self.invalidate_jobs();
+            self.reset_audio();
+            self.song = 0;
+            self.sync_transport_song();
+        }
+        if yes || no {
+            self.confirm_delete_song = None;
+        }
     }
 }

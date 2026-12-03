@@ -1,0 +1,180 @@
+//! The editable show: effects, movements, the look of a group, scenes (cues).
+
+use super::*;
+use crate::i18n::ts;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum Effect {
+    Static,
+    Pulse,
+    Kick,
+    Snare,
+    Chase,
+    Alternate,
+    Breath,
+    Sparkle,
+    ColorChase,
+    Off,
+}
+
+impl Effect {
+    pub const ALL: [Effect; 10] = [
+        Effect::Static,
+        Effect::Pulse,
+        Effect::Kick,
+        Effect::Snare,
+        Effect::Chase,
+        Effect::Alternate,
+        Effect::Breath,
+        Effect::Sparkle,
+        Effect::ColorChase,
+        Effect::Off,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Effect::Static => ts("Fisso"),
+            Effect::Pulse => ts("Pulsa a tempo"),
+            Effect::Kick => ts("Segue la cassa"),
+            Effect::Snare => ts("Segue il rullante"),
+            Effect::Chase => ts("Rincorsa (chase)"),
+            Effect::Alternate => ts("Alternato pari/dispari"),
+            Effect::Breath => ts("Respiro lento"),
+            Effect::Sparkle => ts("Scintillio casuale"),
+            Effect::ColorChase => ts("Giro di colori"),
+            Effect::Off => ts("Spento"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum Movement {
+    Still,
+    Circle,
+    Figure8,
+    PanSweep,
+    TiltSweep,
+    Ballyhoo,
+    Crowd,
+    Fan,
+}
+
+impl Movement {
+    pub const ALL: [Movement; 8] = [
+        Movement::Still,
+        Movement::Circle,
+        Movement::Figure8,
+        Movement::PanSweep,
+        Movement::TiltSweep,
+        Movement::Ballyhoo,
+        Movement::Crowd,
+        Movement::Fan,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Movement::Still => ts("Fermo"),
+            Movement::Circle => ts("Cerchio"),
+            Movement::Figure8 => ts("Otto"),
+            Movement::PanSweep => ts("Spazzata orizzontale"),
+            Movement::TiltSweep => ts("Spazzata verticale"),
+            Movement::Ballyhoo => ts("Ballyhoo (caotico)"),
+            Movement::Crowd => ts("Sul pubblico"),
+            Movement::Fan => ts("Ventaglio"),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct GroupLook {
+    pub intensity: f32,
+    pub colors: Vec<[u8; 3]>,
+    pub effect: Effect,
+    /// Beats per effect cycle.
+    pub rate: f32,
+    pub movement: Movement,
+    pub move_size: f32,
+    /// Beats per movement cycle.
+    pub move_rate: f32,
+    /// Center tilt (degrees from vertical, + = towards audience).
+    pub tilt: f32,
+    /// Phase spread across fixtures 0..1.
+    pub spread: f32,
+    /// 0 = off, 1 = fastest strobe.
+    pub strobe: f32,
+    /// Moving heads on the left of the stage do the movement mirrored.
+    pub mirror: bool,
+    /// Saved position (`Project::positions`) the moving heads point to; the
+    /// movement happens around it. Chosen by the user, never by the generators.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+}
+
+impl Default for GroupLook {
+    fn default() -> Self {
+        GroupLook {
+            intensity: 0.0,
+            colors: vec![[255, 255, 255]],
+            effect: Effect::Static,
+            rate: 1.0,
+            movement: Movement::Still,
+            move_size: 0.4,
+            move_rate: 8.0,
+            tilt: 35.0,
+            spread: 0.5,
+            strobe: 0.0,
+            mirror: false,
+            position: None,
+        }
+    }
+}
+
+/// A DMX channel set by hand in a scene: it wins over what the scene's look
+/// gives that channel (but not over the hits).
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct CueChannel {
+    pub fixture: u32,
+    /// Channel index inside the fixture (not the DMX address: re-patching keeps it).
+    pub ch: u16,
+    pub value: u8,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Cue {
+    pub time: f64,
+    pub name: String,
+    pub fade: f64,
+    /// One look per group id.
+    pub looks: Vec<GroupLook>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<CueChannel>,
+}
+
+impl Cue {
+    pub fn blank(time: f64, name: &str) -> Cue {
+        Cue { time, name: name.to_string(), fade: 0.3, looks: vec![GroupLook::default(); GroupKind::ALL.len()], channels: vec![] }
+    }
+    /// One look per group slot (`Project::look_slots`), no empty colour lists.
+    pub fn fix(&mut self, slots: usize) {
+        if self.looks.len() < slots {
+            self.looks.resize(slots, GroupLook::default());
+        }
+        for l in &mut self.looks {
+            if l.colors.is_empty() {
+                l.colors.push([255, 255, 255]);
+            }
+        }
+    }
+    /// Set (Some) or release (None) a channel of the scene.
+    pub fn set_channel(&mut self, fixture: u32, ch: usize, value: Option<u8>) {
+        let pos = self.channels.iter().position(|c| c.fixture == fixture && c.ch as usize == ch);
+        match (pos, value) {
+            (Some(i), Some(v)) => self.channels[i].value = v,
+            (Some(i), None) => {
+                self.channels.remove(i);
+            }
+            (None, Some(v)) => self.channels.push(CueChannel { fixture, ch: ch as u16, value: v }),
+            (None, None) => {}
+        }
+    }
+}

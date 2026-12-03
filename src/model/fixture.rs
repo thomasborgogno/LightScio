@@ -1,0 +1,346 @@
+//! Fixture models: channels, kinds, wheels and the data sheet (from the fixture library or made by hand).
+
+use crate::i18n::ts;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum ChannelKind {
+    Dimmer,
+    Red,
+    Green,
+    Blue,
+    White,
+    Amber,
+    Uv,
+    Pan,
+    PanFine,
+    Tilt,
+    TiltFine,
+    PanTiltSpeed,
+    Shutter,
+    Strobe,
+    ColorWheel,
+    Gobo,
+    Prism,
+    Focus,
+    Zoom,
+    Fixed,
+    Other,
+}
+
+impl ChannelKind {
+    pub const ALL: [ChannelKind; 21] = [
+        ChannelKind::Dimmer,
+        ChannelKind::Red,
+        ChannelKind::Green,
+        ChannelKind::Blue,
+        ChannelKind::White,
+        ChannelKind::Amber,
+        ChannelKind::Uv,
+        ChannelKind::Pan,
+        ChannelKind::PanFine,
+        ChannelKind::Tilt,
+        ChannelKind::TiltFine,
+        ChannelKind::PanTiltSpeed,
+        ChannelKind::Shutter,
+        ChannelKind::Strobe,
+        ChannelKind::ColorWheel,
+        ChannelKind::Gobo,
+        ChannelKind::Prism,
+        ChannelKind::Focus,
+        ChannelKind::Zoom,
+        ChannelKind::Fixed,
+        ChannelKind::Other,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ChannelKind::Dimmer => ts("Dimmer (intensità)"),
+            ChannelKind::Red => ts("Rosso"),
+            ChannelKind::Green => ts("Verde"),
+            ChannelKind::Blue => ts("Blu"),
+            ChannelKind::White => ts("Bianco"),
+            ChannelKind::Amber => ts("Ambra"),
+            ChannelKind::Uv => ts("UV"),
+            ChannelKind::Pan => ts("Pan"),
+            ChannelKind::PanFine => ts("Pan fine"),
+            ChannelKind::Tilt => ts("Tilt"),
+            ChannelKind::TiltFine => ts("Tilt fine"),
+            ChannelKind::PanTiltSpeed => ts("Velocità pan/tilt"),
+            ChannelKind::Shutter => ts("Shutter / strobo"),
+            ChannelKind::Strobe => ts("Strobo (0 = spento)"),
+            ChannelKind::ColorWheel => ts("Ruota colori"),
+            ChannelKind::Gobo => ts("Gobo"),
+            ChannelKind::Prism => ts("Prisma"),
+            ChannelKind::Focus => ts("Fuoco"),
+            ChannelKind::Zoom => ts("Zoom"),
+            ChannelKind::Fixed => ts("Valore fisso"),
+            ChannelKind::Other => ts("Altro"),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct ChannelDef {
+    pub name: String,
+    pub kind: ChannelKind,
+    #[serde(default)]
+    pub default: u8,
+    /// What the channel does over its DMX range (from the fixture library).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caps: Vec<CapInfo>,
+}
+
+pub fn ch(name: &str, kind: ChannelKind, default: u8) -> ChannelDef {
+    ChannelDef { name: crate::i18n::t(name), kind, default, caps: vec![] }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
+pub enum FixtureKind {
+    Par,
+    Blinder,
+    Strobe,
+    MovingSpot,
+    MovingBeam,
+    MovingWash,
+    LedBar,
+    Other,
+}
+
+impl FixtureKind {
+    pub const ALL: [FixtureKind; 8] = [
+        FixtureKind::Par,
+        FixtureKind::Blinder,
+        FixtureKind::Strobe,
+        FixtureKind::MovingSpot,
+        FixtureKind::MovingBeam,
+        FixtureKind::MovingWash,
+        FixtureKind::LedBar,
+        FixtureKind::Other,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            FixtureKind::Par => ts("PAR LED"),
+            FixtureKind::Blinder => ts("Accecatore (blinder)"),
+            FixtureKind::Strobe => ts("Strobo"),
+            FixtureKind::MovingSpot => ts("Testa mobile Spot"),
+            FixtureKind::MovingBeam => ts("Testa mobile Beam"),
+            FixtureKind::MovingWash => ts("Testa mobile Wash"),
+            FixtureKind::LedBar => ts("Barra LED"),
+            FixtureKind::Other => ts("Altro"),
+        }
+    }
+    pub fn is_moving(self) -> bool {
+        matches!(self, FixtureKind::MovingSpot | FixtureKind::MovingBeam | FixtureKind::MovingWash)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct ColorSlot {
+    pub value: u8,
+    pub color: [u8; 3],
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct FixtureDef {
+    pub id: String,
+    pub name: String,
+    pub kind: FixtureKind,
+    pub channels: Vec<ChannelDef>,
+    #[serde(default = "d540")]
+    pub pan_range: f32,
+    #[serde(default = "d270")]
+    pub tilt_range: f32,
+    #[serde(default)]
+    pub color_wheel: Vec<ColorSlot>,
+    #[serde(default = "d25")]
+    pub beam_angle: f32,
+    /// DMX value of the Shutter channel for "open beam".
+    #[serde(default = "d255")]
+    pub shutter_open: u8,
+    #[serde(default)]
+    pub shutter_closed: u8,
+    /// Strobe range (slow..fast) on the Shutter / Strobe channel.
+    #[serde(default = "d10")]
+    pub strobe_min: u8,
+    #[serde(default = "d250")]
+    pub strobe_max: u8,
+    #[serde(default)]
+    pub custom: bool,
+    /// Wheels (colours, gobos, …) with their slots (from the fixture library).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheels: Vec<WheelInfo>,
+    /// Data sheet: manufacturer, physical data, links, source (from the fixture library).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<Box<FixtureInfo>>,
+}
+
+/// One function of a channel over a DMX range.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+pub struct CapInfo {
+    pub start: u8,
+    pub end: u8,
+    /// Function type as named by the Open Fixture Library ("ShutterStrobe", "WheelSlot", …).
+    pub typ: String,
+    /// What exactly: shutter effect, colour, wheel slot, effect name, …
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub what: String,
+    /// Values over the range, e.g. "1Hz → 12Hz", "0° → 540°".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub values: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment: String,
+    /// Colours shown by this range (colour presets, colour wheel slots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[u8; 3]>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+pub struct WheelInfo {
+    pub name: String,
+    pub slots: Vec<SlotInfo>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+pub struct SlotInfo {
+    /// "Open", "Color", "Gobo", "Prism", …
+    pub typ: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[u8; 3]>,
+    /// Extra data (colour temperature, prism facets, gobo resource, …).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// Data sheet of a library fixture, for the given DMX mode.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct FixtureInfo {
+    /// e.g. "Open Fixture Library"
+    pub library: String,
+    /// Library key, e.g. "clay-paky/sharpy".
+    pub key: String,
+    /// Library version (commit) the data comes from.
+    pub version: String,
+    pub manufacturer: String,
+    pub model: String,
+    pub short_name: String,
+    pub categories: Vec<String>,
+    pub mode: String,
+    pub mode_short: String,
+    pub comment: String,
+    /// Width, height, depth in mm.
+    pub dimensions: Option<[f32; 3]>,
+    /// kg
+    pub weight: Option<f32>,
+    /// W
+    pub power: Option<f32>,
+    pub dmx_connector: String,
+    pub bulb: String,
+    /// K
+    pub color_temperature: Option<f32>,
+    pub lumens: Option<f32>,
+    pub lens: String,
+    /// Beam angle range in degrees.
+    pub lens_degrees: Option<[f32; 2]>,
+    pub focus_type: String,
+    /// Pan / tilt range as written by the library ("540°", "infinito").
+    pub pan_max: String,
+    pub tilt_max: String,
+    /// Pixel matrix (x, y, z) for LED bars / matrices.
+    pub matrix: Option<[u32; 3]>,
+    /// (kind, url): manual, product page, video, …
+    pub links: Vec<(String, String)>,
+    pub authors: Vec<String>,
+    pub created: String,
+    pub modified: String,
+}
+
+fn d540() -> f32 {
+    540.0
+}
+fn d270() -> f32 {
+    270.0
+}
+fn d25() -> f32 {
+    25.0
+}
+fn d255() -> u8 {
+    255
+}
+fn d10() -> u8 {
+    10
+}
+fn d250() -> u8 {
+    250
+}
+
+impl FixtureDef {
+    pub fn has(&self, k: ChannelKind) -> bool {
+        self.channels.iter().any(|c| c.kind == k)
+    }
+    pub fn footprint(&self) -> u16 {
+        self.channels.len().max(1) as u16
+    }
+    pub fn has_rgb(&self) -> bool {
+        self.has(ChannelKind::Red) || self.has(ChannelKind::Green) || self.has(ChannelKind::Blue)
+    }
+    pub fn capabilities(&self) -> String {
+        let mut v = vec![];
+        if self.has(ChannelKind::Dimmer) {
+            v.push(ts("dimmer"));
+        }
+        if self.has_rgb() {
+            v.push(ts("colori RGB"));
+        }
+        if self.has(ChannelKind::White) {
+            v.push(ts("bianco"));
+        }
+        if self.has(ChannelKind::ColorWheel) {
+            v.push(ts("ruota colori"));
+        }
+        if self.has(ChannelKind::Pan) || self.has(ChannelKind::Tilt) {
+            v.push(ts("movimento pan/tilt"));
+        }
+        if self.has(ChannelKind::Shutter) || self.has(ChannelKind::Strobe) {
+            v.push(ts("strobo"));
+        }
+        if self.has(ChannelKind::Gobo) {
+            v.push(ts("gobo"));
+        }
+        if self.has(ChannelKind::Prism) {
+            v.push(ts("prisma"));
+        }
+        v.join(", ")
+    }
+}
+
+/// For each channel of `old`, the channel of `new` that does the same thing:
+/// same kind and name, else the same kind in the same order. Unknown channels
+/// ("Altro", "Valore fisso") are matched only by name.
+pub fn channel_map(old: &FixtureDef, new: &FixtureDef) -> Vec<Option<usize>> {
+    let mut used = vec![false; new.channels.len()];
+    let mut out = vec![None; old.channels.len()];
+    let same_name = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    for (i, c) in old.channels.iter().enumerate() {
+        if let Some(j) = (0..new.channels.len()).find(|&j| !used[j] && new.channels[j].kind == c.kind && same_name(&new.channels[j].name, &c.name)) {
+            used[j] = true;
+            out[i] = Some(j);
+        }
+    }
+    for (i, c) in old.channels.iter().enumerate() {
+        if out[i].is_some() || matches!(c.kind, ChannelKind::Other | ChannelKind::Fixed) {
+            continue;
+        }
+        // k-th channel of this kind in the old model -> k-th in the new one
+        let k = old.channels[..i].iter().filter(|x| x.kind == c.kind).count();
+        if let Some(j) = (0..new.channels.len()).filter(|&j| new.channels[j].kind == c.kind).nth(k) {
+            if !used[j] {
+                used[j] = true;
+                out[i] = Some(j);
+            }
+        }
+    }
+    out
+}
