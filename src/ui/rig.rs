@@ -21,7 +21,87 @@ fn replace_button(ui: &mut egui::Ui, picked: Option<&FixtureDef>, current: Optio
         .clicked()
 }
 
+/// "Centro del pan": where a head points at the centre of its pan. `mixed` when the
+/// selected heads differ. True when changed.
+fn pan_home_combo(ui: &mut egui::Ui, salt: &str, home: &mut PanHome, mixed: bool) -> bool {
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(salt)
+        .width(200.0)
+        .selected_text(if mixed { ts("(misto)") } else { home.label() })
+        .show_ui(ui, |ui| {
+            for d in PanHome::ALL {
+                changed |= ui.selectable_value(home, d, d.label()).clicked();
+            }
+        })
+        .response
+        .on_hover_text(ts("Dove punta la testa con il pan al centro, vista dal pubblico. Dipende da come è montata: col display verso il pubblico, di solito punta di lato. «Trova orientamento» te lo fa scoprire."));
+    changed
+}
+
+const HOME_HINT: &str = "Lo show, l'anteprima e le posizioni parlano di direzioni sul palco: questi valori servono solo a tradurle nel pan e tilt della testa sull'uscita DMX.";
+
 impl App {
+    /// "Trova orientamento": the selected moving heads light up at the centre of their
+    /// pan, then a quarter turned, and the user says where they point.
+    fn calib_ui(&mut self, ui: &mut egui::Ui, ids: Vec<u32>) {
+        let Some(c) = &self.calib else {
+            if ui
+                .button(ts("🧭 Trova orientamento…"))
+                .on_hover_text(ts("Le teste selezionate si accendono e si muovono (anche sull'uscita DMX): tu dici dove puntano, e centro del pan e pan invertito si impostano da soli"))
+                .clicked()
+            {
+                self.calib = Some(Calib { ids, step: 1, retry: false });
+            }
+            return;
+        };
+        let (step, retry, ids) = (c.step, c.retry, c.ids.clone());
+        let mut answer = None;
+        let mut cancel = false;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.label(
+                RichText::new(if step == 1 {
+                    ts("Orientamento 1/2 — le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico?")
+                } else {
+                    ts("Orientamento 2/2 — ora il pan ha girato di un quarto. Dove puntano adesso?")
+                })
+                .strong(),
+            );
+            if retry {
+                ui.label(RichText::new(ts("Dovrebbero aver girato di un quarto, a destra o a sinistra di prima. Riprova, o controlla l'estensione del pan del modello.")).color(Color32::from_rgb(255, 170, 60)));
+            }
+            ui.horizontal_wrapped(|ui| {
+                for d in PanHome::ALL {
+                    if ui.button(d.label()).clicked() {
+                        answer = Some(d);
+                    }
+                }
+                cancel = ui.button(ts("Annulla")).clicked();
+            });
+        });
+        if cancel {
+            self.calib = None;
+            return;
+        }
+        let Some(a) = answer else { return };
+        if step == 1 {
+            for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
+                f.pan_home = a;
+            }
+            self.calib = Some(Calib { ids, step: 2, retry: false });
+            return;
+        }
+        let home = self.project.fixtures.iter().find(|f| ids.contains(&f.id)).map(|f| f.pan_home).unwrap_or_default();
+        if a == home.quarter(true) || a == home.quarter(false) {
+            for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
+                f.pan_invert = a == home.quarter(false);
+            }
+            self.calib = None;
+            self.status = ts("Orientamento delle teste salvato: lo show ora punta dove deve").into();
+        } else {
+            self.calib = Some(Calib { ids, step: 2, retry: true });
+        }
+    }
+
 
     pub fn select_fixture(&mut self, id: u32, additive: bool) {
         if additive {
@@ -111,6 +191,7 @@ impl App {
                 group,
                 aim_pan: 0.0,
                 aim_tilt: aim,
+                ..Default::default()
             });
             self.sel_set.insert(id);
             self.sel_fixture = Some(id);
@@ -487,6 +568,17 @@ impl App {
                 ui.label(if moving { ts("Pan di riposo") } else { ts("Rotazione") });
                 ui.add(egui::Slider::new(&mut f.aim_pan, -180.0..=180.0).suffix("°"));
                 ui.end_row();
+                if moving {
+                    ui.label(ts("Centro del pan"));
+                    pan_home_combo(ui, "fx_home", &mut f.pan_home, false);
+                    ui.end_row();
+                    ui.label(ts("Inverti"));
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut f.pan_invert, ts("pan")).on_hover_text(ts(HOME_HINT));
+                        ui.checkbox(&mut f.tilt_invert, ts("tilt")).on_hover_text(ts(HOME_HINT));
+                    });
+                    ui.end_row();
+                }
                 if !moving {
                     ui.label(ts("Inclinazione"));
                     ui.add(egui::Slider::new(&mut f.aim_tilt, -90.0..=90.0).suffix("°"))
@@ -514,6 +606,9 @@ impl App {
             if replace_button(ui, picked.as_ref(), def) {
                 new_model = picked.clone();
             }
+        }
+        if self.project.def(&self.catalog, &self.project.fixtures[idx].def_id).is_some_and(|d| d.kind.is_moving()) {
+            self.calib_ui(ui, vec![id]);
         }
         if let Some(d) = new_model {
             self.replace_model(&[id], d);
@@ -572,6 +667,13 @@ impl App {
         let mut aim_pan = first.aim_pan;
         let mut aim_tilt = first.aim_tilt;
         let mut y = first.y;
+        let moving: Vec<u32> = sel.iter().filter(|f| self.project.def(&self.catalog, &f.def_id).is_some_and(|d| d.kind.is_moving())).map(|f| f.id).collect();
+        let heads: Vec<&FixtureInstance> = sel.iter().copied().filter(|f| moving.contains(&f.id)).collect();
+        let mut pan_home = heads.first().map(|f| f.pan_home).unwrap_or_default();
+        let home_mixed = heads.iter().any(|f| f.pan_home != pan_home);
+        let mut pan_invert = heads.first().is_some_and(|f| f.pan_invert);
+        let mut tilt_invert = heads.first().is_some_and(|f| f.tilt_invert);
+        let (mut ch_home, mut ch_pinv, mut ch_tinv) = (false, false, false);
         let (mut ch_group, mut ch_z, mut ch_hang, mut ch_pan, mut ch_tilt, mut ch_y) = (false, false, false, false, false, false);
         egui::Grid::new("multi_props").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label(ts("Modello"));
@@ -611,7 +713,21 @@ impl App {
             ui.label(ts("Inclinazione"));
             ch_tilt = ui.add(egui::Slider::new(&mut aim_tilt, -90.0..=90.0).suffix("°")).changed();
             ui.end_row();
+            if !moving.is_empty() {
+                ui.label(ts("Centro del pan"));
+                ch_home = pan_home_combo(ui, "multi_home", &mut pan_home, home_mixed);
+                ui.end_row();
+                ui.label(ts("Inverti"));
+                ui.horizontal(|ui| {
+                    ch_pinv = ui.checkbox(&mut pan_invert, ts("pan")).on_hover_text(ts(HOME_HINT)).changed();
+                    ch_tinv = ui.checkbox(&mut tilt_invert, ts("tilt")).on_hover_text(ts(HOME_HINT)).changed();
+                });
+                ui.end_row();
+            }
         });
+        if !moving.is_empty() {
+            self.calib_ui(ui, moving.clone());
+        }
         let mut identify = false;
         let mut dup = false;
         let mut del = false;
@@ -678,6 +794,17 @@ impl App {
             }
             if ch_tilt {
                 f.aim_tilt = aim_tilt;
+            }
+            if moving.contains(&f.id) {
+                if ch_home {
+                    f.pan_home = pan_home;
+                }
+                if ch_pinv {
+                    f.pan_invert = pan_invert;
+                }
+                if ch_tinv {
+                    f.tilt_invert = tilt_invert;
+                }
             }
             if align_row {
                 f.y = first.y;

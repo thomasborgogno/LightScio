@@ -321,7 +321,7 @@ impl App {
                 egui::CollapsingHeader::new(title).id_salt(("grp", *g)).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(ts("Intensità"));
-                        ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0));
+                        ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0).fixed_decimals(2));
                     });
                     if wheel.is_empty() {
                         ui.horizontal_wrapped(|ui| {
@@ -443,7 +443,7 @@ impl App {
                         if look.movement != Movement::Still {
                             ui.horizontal(|ui| {
                                 ui.label(ts("Ampiezza"));
-                                ui.add(egui::Slider::new(&mut look.move_size, 0.0..=1.0));
+                                ui.add(egui::Slider::new(&mut look.move_size, 0.0..=1.0).fixed_decimals(2));
                             });
                             ui.horizontal(|ui| {
                                 ui.label(ts("Ciclo"));
@@ -462,11 +462,11 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         ui.label(ts("Sfasamento"));
-                        ui.add(egui::Slider::new(&mut look.spread, 0.0..=1.0));
+                        ui.add(egui::Slider::new(&mut look.spread, 0.0..=1.0).fixed_decimals(2));
                     });
                     ui.horizontal(|ui| {
                         ui.label(ts("Strobo"));
-                        ui.add(egui::Slider::new(&mut look.strobe, 0.0..=1.0));
+                        ui.add(egui::Slider::new(&mut look.strobe, 0.0..=1.0).fixed_decimals(2));
                     });
                 });
             }

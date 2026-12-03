@@ -18,6 +18,7 @@ fn rig() -> (Project, Vec<FixtureDef>) {
             group: 0,
             aim_pan: 0.0,
             aim_tilt: 0.0,
+            ..Default::default()
         });
     }
     (p, crate::catalog::builtin())

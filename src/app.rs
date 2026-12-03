@@ -185,6 +185,8 @@ pub struct App {
     pub pos_light: bool,
     /// Last position preview sent to the DMX thread.
     pub aim_sent: Option<crate::live::AimPreview>,
+    /// Guided search of how the selected moving heads are mounted (rig tab).
+    pub calib: Option<Calib>,
     /// Textures of the gobos of the library, drawn in the stage preview.
     pub gobos: crate::gobo::Gobos,
     /// Fixtures imported by the user (local library, OFL format).
@@ -365,6 +367,7 @@ impl App {
             pos_height: 1.2,
             pos_light: true,
             aim_sent: None,
+            calib: None,
             gobos: Default::default(),
             local_lib: crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default(),
             local_import: None,
@@ -984,4 +987,14 @@ impl eframe::App for App {
             storage.set_string("prefs", s);
         }
     }
+}
+
+/// Guided search of how moving heads are mounted: the heads light up at a known pan of
+/// their own and the user says where they point on stage.
+pub struct Calib {
+    pub ids: Vec<u32>,
+    /// 1: centre of the pan (gives `pan_home`); 2: a quarter turned (gives `pan_invert`).
+    pub step: u8,
+    /// The answer of step 2 did not make sense.
+    pub retry: bool,
 }

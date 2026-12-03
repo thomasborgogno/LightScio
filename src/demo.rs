@@ -324,6 +324,7 @@ fn inst(p: &mut Project, def: &str, name: &str, x: f32, y: f32, z: f32, hanging:
         group: group.idx() as u32,
         aim_pan: 0.0,
         aim_tilt,
+        ..Default::default()
     });
 }
 

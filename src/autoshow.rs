@@ -68,6 +68,19 @@ fn moving(intensity: f32, colors: Vec<[u8; 3]>, mv: Movement, size: f32, rate: f
     GroupLook { intensity, colors, movement: mv, move_size: size, move_rate: rate, tilt, ..GroupLook::default() }
 }
 
+/// How bright the lights that are on are in a section: full, except in the calm parts (a
+/// quiet intro, a break, a soft verse), where they are softer. Never "a chorus at 70%".
+pub fn section_level(kind: SectionKind, i: f32) -> f32 {
+    let quiet_kind = matches!(kind, SectionKind::Intro | SectionKind::Outro | SectionKind::Break);
+    if i < 0.2 {
+        0.5
+    } else if i < 0.35 || (quiet_kind && i < 0.6) {
+        0.75
+    } else {
+        1.0
+    }
+}
+
 /// The look of every group for a section kind / intensity. `var` gives variations.
 pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: bool) -> Vec<GroupLook> {
     let pal = match kind {
@@ -84,6 +97,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
         v
     };
     let mut looks = vec![GroupLook::default(); GroupKind::ALL.len()];
+    let lv = section_level(kind, i);
 
     // front wash: lights the band, mostly warm white
     let front_col = if matches!(kind, SectionKind::Chorus | SectionKind::Solo) && i > 0.6 {
@@ -92,7 +106,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
         vec![WARM_WHITE]
     };
     // front wash lights the band: always steady
-    let fw = look(0.3 + 0.5 * i, front_col, Effect::Static, 1.0);
+    let fw = look(lv, front_col, Effect::Static, 1.0);
     looks[GroupKind::FrontWash.idx()] = fw;
 
     // backlight PARs: the main color. Steady by default (a rock show must not
@@ -110,11 +124,8 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     } else {
         (Effect::Static, 1.0)
     };
-    let mut bw = look(0.45 + 0.55 * i, rot(0), eff, rate);
+    let mut bw = look(lv, rot(0), eff, rate);
     bw.spread = 0.6;
-    if kind == SectionKind::Break {
-        bw.intensity = 0.3;
-    }
     looks[GroupKind::BackWash.idx()] = bw;
 
     // moving heads
@@ -133,7 +144,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     } else {
         (Movement::Crowd, 0.6, 2.0, 70.0)
     };
-    let head_int = if kind == SectionKind::Break { 0.35 } else { 0.55 + 0.45 * i };
+    let head_int = lv;
     let mut hf = moving(head_int, rot(1), mv, size, mrate, tilt);
     hf.spread = 0.5;
     let mut hb = moving(head_int, rot(2), mv, size, mrate, tilt + 5.0);
@@ -158,15 +169,45 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
 
     // LED bars
     let bars = if dance && i > 0.5 {
-        look(0.4 + 0.6 * i, rot(1), Effect::Chase, 0.5)
+        look(lv, rot(1), Effect::Chase, 0.5)
     } else if i > 0.5 {
-        look(0.4 + 0.6 * i, rot(1), Effect::Static, 1.0)
+        look(lv, rot(1), Effect::Static, 1.0)
     } else {
-        look(0.3 + 0.5 * i, rot(1), Effect::Breath, 8.0)
+        look(lv, rot(1), Effect::Breath, 8.0)
     };
     looks[GroupKind::Bars.idx()] = bars;
-    looks[GroupKind::Extra.idx()] = look(0.4 + 0.5 * i, rot(0), Effect::Static, 1.0);
+    looks[GroupKind::Extra.idx()] = look(lv, rot(0), Effect::Static, 1.0);
+
+    // calm parts: a lighter picture. The front wash (the band must be seen) and the
+    // backlight (the colour of the scene) stay; some of the other groups are off, which
+    // ones changing from one variation to the next.
+    if lv < 1.0 {
+        let mut off = |g: GroupKind| looks[g.idx()].intensity = 0.0;
+        if kind == SectionKind::Break || lv <= 0.5 {
+            // almost still: at most one group of moving heads
+            off(GroupKind::HeadsFront);
+            if kind == SectionKind::Break || var.is_multiple_of(2) {
+                off(GroupKind::HeadsBack);
+            }
+            off(GroupKind::Bars);
+            off(GroupKind::Extra);
+        } else {
+            match var % 3 {
+                0 => off(GroupKind::HeadsFront),
+                1 => off(GroupKind::HeadsBack),
+                _ => {}
+            }
+            if var.is_multiple_of(2) {
+                off(GroupKind::Bars);
+            }
+        }
+    }
     looks
+}
+
+/// Groups that a calm scene may leave dark (never the front wash or the backlight).
+fn optional_in_calm(kind: GroupKind) -> bool {
+    matches!(kind, GroupKind::HeadsFront | GroupKind::HeadsBack | GroupKind::Bars | GroupKind::Extra)
 }
 
 /// The groups of the rig as the generators see them: the kind of every group
@@ -207,6 +248,12 @@ impl Layout {
         for (id, kind, var) in &self.groups {
             if let (Some(slot), Some(l)) = (out.get_mut(*id as usize), by_kind.get(kind.idx())) {
                 *slot = vary(l, *var);
+                // a calm scene with two groups of the same kind (e.g. wash and spot heads at
+                // the back): sometimes only the first one is on
+                let calm = l.intensity > 0.0 && l.intensity < 1.0;
+                if calm && *var > 0 && optional_in_calm(*kind) && rnd(salt, *id as u64 + 1000) % 2 == 1 {
+                    slot.intensity = 0.0;
+                }
             }
         }
         self.finish(&mut out, salt, true);
@@ -459,7 +506,8 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - Colours must look intentional: never a different colour on the left and on the right half of a group. Use "Same" (all lights alike), or "Alternate" / "Mirror" with at most 2 colours. All the moving heads of a group must always have the same colour ("Same"). Gobos of the moving heads are chosen automatically: do not mention them.
 - "hits" kinds: "Blinder" (audience blinders punch), "Strobe" (strobe burst for "duration" seconds), "Flash" (all fixtures white flash), "Blackout" (everything dark for "duration" — use for stops).
 - Put a Blackout on every stop, a Blinder on the hit right after a stop and on the strongest accents and chorus downbeats. Do not overuse strobe.
-- Match energy: calm sections = slow breath/circles, saturated deep colors, low intensity; big choruses = brighter colors, bigger and faster moving-head movements, white beams.
+- Intensity: lights that are on are at full intensity (1.0). Only calm parts (a quiet intro or outro, a break, a soft verse) may be softer (0.5-0.75); never a chorus or an energetic part below 1.0. Use round values (two decimals at most). Groups that should be dark get 0: in calm parts some non-essential groups (some moving heads, LED bars, extras) can be off for a lighter picture, but keep the front wash and the backlight on.
+- Match energy: calm sections = slow breath/circles, saturated deep colors, softer intensity; big choruses = brighter colors, bigger and faster moving-head movements, white beams.
 - IMPORTANT: PARs, front wash and LED bars must normally stay steady ("Static", or "Breath" in calm parts). Do NOT make them follow the kick/snare or pulse on the beat: for a rock/pop band that looks like a disco. Use "Snare", "Pulse" or "Chase" only rarely: on a real drum roll or a short transition (last bar before a new part), or for clearly dance/electronic songs.
 - End with a cue that fades everything to black at the end of the song.
 "#,
@@ -525,11 +573,16 @@ fn parse_movement(v: &Value) -> Option<Movement> {
     Movement::ALL.iter().copied().find(|e| format!("{e:?}").to_lowercase() == s)
 }
 
+/// Two decimals: what a person would type (no 0.8944).
+fn round2(x: f32) -> f32 {
+    (x * 100.0).round() / 100.0
+}
+
 fn parse_look(v: &Value) -> GroupLook {
     let mut l = GroupLook::default();
     let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
     if let Some(x) = f("intensity") {
-        l.intensity = x.clamp(0.0, 1.0);
+        l.intensity = round2(x.clamp(0.0, 1.0));
     }
     if let Some(arr) = v.get("colors").and_then(|c| c.as_array()) {
         let cols: Vec<[u8; 3]> = arr
@@ -649,6 +702,41 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lights_are_full_except_in_calm_parts() {
+        let pals = palettes(&Song::new("t", 0));
+        for kind in [SectionKind::Chorus, SectionKind::Verse, SectionKind::Solo, SectionKind::PreChorus] {
+            for i in [0.4f32, 0.55, 0.7, 0.8944, 1.0] {
+                let looks = section_looks(kind, i, &pals, 0, false);
+                for g in [GroupKind::FrontWash, GroupKind::BackWash, GroupKind::HeadsFront, GroupKind::HeadsBack, GroupKind::Bars] {
+                    assert_eq!(looks[g.idx()].intensity, 1.0, "{kind:?} at {i}: {g:?}");
+                }
+            }
+        }
+        // a quiet intro and a break are softer, with round values
+        assert_eq!(section_level(SectionKind::Intro, 0.3), 0.75);
+        assert_eq!(section_level(SectionKind::Break, 0.15), 0.5);
+        assert_eq!(section_level(SectionKind::Intro, 0.8), 1.0, "a loud intro is full");
+        // calm parts leave some optional groups dark, never the front wash or the backlight,
+        // and the picture changes between variations
+        let mut dark = std::collections::HashSet::new();
+        for (kind, i) in [(SectionKind::Intro, 0.3f32), (SectionKind::Verse, 0.25), (SectionKind::Break, 0.15), (SectionKind::Intro, 0.1)] {
+            for var in 0..3 {
+                let looks = section_looks(kind, i, &pals, var, false);
+                assert!(looks[GroupKind::FrontWash.idx()].intensity > 0.0 && looks[GroupKind::BackWash.idx()].intensity > 0.0);
+                let off: Vec<GroupKind> = GroupKind::ALL.iter().copied().filter(|g| optional_in_calm(*g) && looks[g.idx()].intensity == 0.0).collect();
+                assert!(!off.is_empty(), "{kind:?} {i} var {var}: something is off");
+                dark.insert(off);
+            }
+        }
+        assert!(dark.len() > 2, "not always the same groups off: {dark:?}");
+        // energetic parts: every group that has a light is on
+        let looks = section_looks(SectionKind::Chorus, 0.9, &pals, 1, false);
+        assert!(GroupKind::ALL.iter().filter(|g| optional_in_calm(**g)).all(|g| looks[g.idx()].intensity == 1.0));
+        // what Claude sends is rounded to two decimals
+        assert_eq!(parse_look(&serde_json::json!({"intensity": 0.8944})).intensity, 0.89);
+    }
 
     #[test]
     fn groups_of_the_same_kind_get_different_looks() {

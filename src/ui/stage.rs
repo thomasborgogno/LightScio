@@ -719,7 +719,7 @@ mod tests {
     #[test]
     fn aim_at_points_the_beam_at_the_target() {
         for hanging in [false, true] {
-            let f = FixtureInstance { id: 1, def_id: String::new(), name: String::new(), address: 1, x: -2.0, y: 4.0, z: 3.0, hanging, group: 0, aim_pan: 0.0, aim_tilt: 0.0 };
+            let f = FixtureInstance { id: 1, def_id: String::new(), name: String::new(), address: 1, x: -2.0, y: 4.0, z: 3.0, hanging, group: 0, aim_pan: 0.0, aim_tilt: 0.0, ..Default::default() };
             for target in [[1.0, 1.0, 1.2], [-3.0, 5.5, 0.0], [0.0, 6.0, 4.5], [-2.0, 4.0, 0.0]] {
                 let (pan, tilt) = aim_at(&f, target);
                 let d = beam_dir(&FxState { pan, tilt, ..Default::default() }, hanging);

@@ -116,7 +116,53 @@ impl AimPosition {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+/// Where a moving head points at the centre of its pan, as seen from the audience. It
+/// depends on how the head is mounted (e.g. with the display towards the audience to
+/// hide the cables, the centre of the pan points to one side).
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, Default)]
+pub enum PanHome {
+    #[default]
+    Audience,
+    Right,
+    Back,
+    Left,
+}
+
+impl PanHome {
+    pub const ALL: [PanHome; 4] = [PanHome::Audience, PanHome::Right, PanHome::Back, PanHome::Left];
+    /// The pan of the show (0 = towards the audience, + = towards the right) this direction is.
+    pub fn degrees(self) -> f32 {
+        match self {
+            PanHome::Audience => 0.0,
+            PanHome::Right => 90.0,
+            PanHome::Back => 180.0,
+            PanHome::Left => -90.0,
+        }
+    }
+    /// The direction turned by a quarter, + = like a positive pan.
+    pub fn quarter(self, positive: bool) -> PanHome {
+        let i = PanHome::ALL.iter().position(|d| *d == self).unwrap_or(0);
+        PanHome::ALL[(i + if positive { 1 } else { 3 }) % 4]
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PanHome::Audience => ts("verso il pubblico"),
+            PanHome::Right => ts("verso destra"),
+            PanHome::Back => ts("verso il fondale"),
+            PanHome::Left => ts("verso sinistra"),
+        }
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_audience(d: &PanHome) -> bool {
+    *d == PanHome::Audience
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct FixtureInstance {
     pub id: u32,
     pub def_id: String,
@@ -139,6 +185,17 @@ pub struct FixtureInstance {
     /// Degrees away from the vertical, positive = towards the audience.
     #[serde(default)]
     pub aim_tilt: f32,
+    /// Moving heads: how the head is mounted. The show, the preview and the saved positions
+    /// speak of directions on stage; only the DMX output turns them into the head's own pan
+    /// and tilt (see `engine::to_head`).
+    #[serde(default, skip_serializing_if = "is_audience")]
+    pub pan_home: PanHome,
+    /// The pan turns the other way.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pan_invert: bool,
+    /// The tilt turns the other way.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tilt_invert: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]

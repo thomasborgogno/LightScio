@@ -470,6 +470,34 @@ pub fn apply_aims(p: &Project, states: &mut [FxState], aims: &[(u32, f32, f32)],
     }
 }
 
+/// From a direction on stage (the pan and tilt of the show: pan 0 = towards the audience,
+/// tilt + = away from the vertical towards where the pan points) to the pan and tilt of the
+/// head itself, 0 = the centre of its channels. Only here (and in `from_head`) the mounting
+/// of the head counts: where the centre of its pan points, and inverted pan / tilt.
+pub fn to_head(inst: &FixtureInstance, pan_range: f32, pan: f32, tilt: f32) -> (f32, f32) {
+    let home = inst.pan_home.degrees();
+    // of the equivalent angles (±360°) take the one that keeps the rest pan of the head
+    // nearest to the centre, so that its movements stay away from the end stops
+    let shift = -360.0 * ((inst.aim_pan - home) / 360.0).round();
+    let mut p = pan - home + shift;
+    let half = pan_range.max(1.0) * 0.5;
+    if p.abs() > half {
+        if let Some(q) = [p - 360.0, p + 360.0].into_iter().filter(|q| q.abs() <= half).min_by(|a, b| a.abs().total_cmp(&b.abs())) {
+            p = q;
+        }
+    }
+    let p = if inst.pan_invert { -p } else { p };
+    let t = if inst.tilt_invert { -tilt } else { tilt };
+    (p, t)
+}
+
+/// Inverse of `to_head`: the direction on stage of a head at pan / tilt `pan`, `tilt` of its own.
+pub fn from_head(inst: &FixtureInstance, pan: f32, tilt: f32) -> (f32, f32) {
+    let p = if inst.pan_invert { -pan } else { pan } + inst.pan_home.degrees();
+    let t = if inst.tilt_invert { -tilt } else { tilt };
+    ((p + 180.0).rem_euclid(360.0) - 180.0, t)
+}
+
 /// Write a fixture's state into the DMX universe.
 pub fn write_dmx(def: &FixtureDef, inst: &FixtureInstance, st: &FxState, uni: &mut [u8; 512]) {
     let has_dimmer = def.has(ChannelKind::Dimmer);
@@ -484,8 +512,9 @@ pub fn write_dmx(def: &FixtureDef, inst: &FixtureInstance, st: &FxState, uni: &m
     }
     let scale = if has_dimmer { 1.0 } else { st.dim };
     let to8 = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let pan16 = (((st.pan + def.pan_range * 0.5) / def.pan_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
-    let tilt16 = (((st.tilt + def.tilt_range * 0.5) / def.tilt_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
+    let (pan, tilt) = to_head(inst, def.pan_range, st.pan, st.tilt);
+    let pan16 = (((pan + def.pan_range * 0.5) / def.pan_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
+    let tilt16 = (((tilt + def.tilt_range * 0.5) / def.tilt_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
     for (i, c) in def.channels.iter().enumerate() {
         let a = inst.address as usize + i;
         if a == 0 || a > 512 {
@@ -686,11 +715,12 @@ fn read_dmx(def: &FixtureDef, inst: &FixtureInstance, uni: &[u8; 512], touched: 
         let v = (raw(coarse).unwrap_or(0) as f32 * 256.0 + raw(fine).unwrap_or(0) as f32) / 65535.0;
         v * range - range * 0.5
     };
+    // the faders move the head itself: back to directions on stage
     if has(K::Pan) || has(K::PanFine) {
-        st.pan = angle(K::Pan, K::PanFine, def.pan_range);
+        st.pan = from_head(inst, angle(K::Pan, K::PanFine, def.pan_range), 0.0).0;
     }
     if has(K::Tilt) || has(K::TiltFine) {
-        st.tilt = angle(K::Tilt, K::TiltFine, def.tilt_range);
+        st.tilt = from_head(inst, 0.0, angle(K::Tilt, K::TiltFine, def.tilt_range)).1;
     }
     if has(K::Shutter) {
         if let Some(v) = raw(K::Shutter) {
@@ -742,6 +772,7 @@ mod tests {
                 group: 0,
                 aim_pan: 0.0,
                 aim_tilt: 0.0,
+                ..Default::default()
             });
         }
         (p, crate::catalog::builtin())
@@ -885,7 +916,7 @@ mod tests {
         // through the faders / scene channels the preview shows it
         let mut p = Project::default();
         p.custom_defs.push(FixtureDef { id: "gobo-spot".into(), ..d.clone() });
-        p.fixtures.push(FixtureInstance { id: 1, def_id: "gobo-spot".into(), name: "s".into(), address: 1, x: 0.0, y: 0.0, z: 0.0, hanging: false, group: 0, aim_pan: 0.0, aim_tilt: 0.0 });
+        p.fixtures.push(FixtureInstance { id: 1, def_id: "gobo-spot".into(), name: "s".into(), address: 1, x: 0.0, y: 0.0, z: 0.0, hanging: false, group: 0, aim_pan: 0.0, aim_tilt: 0.0, ..Default::default() });
         let mut m = Manual::default();
         m.values.insert((1, pattern), 12);
         let mut states = vec![FxState::default()];
@@ -894,6 +925,45 @@ mod tests {
         m.values.insert((1, pattern), 3);
         apply_manual_states(&p, &[], &m, &mut states);
         assert_eq!(states[0].gobo, None);
+    }
+
+    #[test]
+    fn the_mounting_of_a_head_only_changes_the_dmx() {
+        let head = |home: PanHome, pan_invert: bool, tilt_invert: bool| FixtureInstance { pan_home: home, pan_invert, tilt_invert, ..Default::default() };
+        // there and back, for every mounting
+        for home in PanHome::ALL {
+            for (pi, ti) in [(false, false), (true, false), (false, true), (true, true)] {
+                let f = head(home, pi, ti);
+                for (pan, tilt) in [(0.0f32, 30.0f32), (75.0, -20.0), (-120.0, 60.0), (170.0, 10.0)] {
+                    let (hp, ht) = to_head(&f, 540.0, pan, tilt);
+                    assert!(hp.abs() <= 270.0, "{home:?}: {hp} within the end stops");
+                    let (p, t) = from_head(&f, hp, ht);
+                    let d = (p - pan + 540.0).rem_euclid(360.0) - 180.0;
+                    assert!(d.abs() < 1e-3 && (t - tilt).abs() < 1e-3, "{home:?} {pi} {ti}: {pan},{tilt} -> {hp},{ht} -> {p},{t}");
+                }
+            }
+        }
+        // display towards the audience, so the centre of the pan points to the right: the
+        // show (towards the audience, swinging ±75°) turns the head by a quarter, away from the ends
+        let f = head(PanHome::Right, false, false);
+        assert_eq!(to_head(&f, 540.0, 0.0, 30.0), (-90.0, 30.0));
+        assert_eq!(to_head(&f, 540.0, 75.0, 30.0).0, -15.0);
+        // pointing at the back: the equivalent angle stays the same for the whole movement (no 360° jumps)
+        let f = head(PanHome::Back, false, false);
+        let pans: Vec<f32> = (-75..=75).step_by(5).map(|p| to_head(&f, 540.0, p as f32, 30.0).0).collect();
+        assert!(pans.windows(2).all(|w| (w[1] - w[0] - 5.0).abs() < 1e-3), "{pans:?}");
+        // the usual mounting changes nothing
+        assert_eq!(to_head(&FixtureInstance::default(), 540.0, 40.0, -10.0), (40.0, -10.0));
+        // the DMX of a head mounted sideways: centre of pan + a quarter of 540°
+        let mut p = Project::default();
+        let cat = crate::catalog::builtin();
+        let def = cat.iter().find(|d| d.kind.is_moving() && d.has(ChannelKind::Pan) && !d.has(ChannelKind::PanFine)).expect("a moving head without fine pan");
+        p.fixtures.push(FixtureInstance { id: 1, def_id: def.id.clone(), address: 1, pan_home: PanHome::Right, ..Default::default() });
+        let mut uni = [0u8; 512];
+        write_dmx(def, &p.fixtures[0], &FxState { pan: 0.0, tilt: 0.0, ..Default::default() }, &mut uni);
+        let pan_ch = def.channels.iter().position(|c| c.kind == ChannelKind::Pan).unwrap();
+        let want = ((def.pan_range * 0.5 - 90.0) / def.pan_range * 255.0) as i32;
+        assert!((uni[pan_ch] as i32 - want).abs() <= 1, "{} vs {want}", uni[pan_ch]);
     }
 
     fn look_with(f: impl FnOnce(&mut GroupLook)) -> GroupLook {

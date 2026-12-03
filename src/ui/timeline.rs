@@ -17,7 +17,6 @@ enum Act {
     EndDrag,
     AddCue(f64),
     AddHit(f64),
-    DelCue(usize),
     DelHit(usize),
     View(f64, f32),
 }
@@ -377,15 +376,11 @@ impl App {
             if hit_mode && resp.clicked() && in_content && p.y >= y_hit && p.y < y_en && !hit_boxes.iter().any(|(_, r)| r.contains(p)) {
                 acts.push(Act::AddHit(snap_t(xt(p.x), 2.0)));
             }
-            if resp.secondary_clicked() && in_content {
-                if hit_mode && p.y >= y_hit && p.y < y_en {
-                    if let Some((i, _)) = hit_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
-                        acts.push(Act::DelHit(*i));
-                    }
-                } else if p.y >= y_cue && p.y < y_hit {
-                    if let Some((i, _)) = cue_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
-                        acts.push(Act::DelCue(*i));
-                    }
+            // right click removes a hit (in hit editing); scenes are removed only on purpose
+            // (Delete key or the bin of the scene), never by a stray click
+            if resp.secondary_clicked() && in_content && hit_mode && p.y >= y_hit && p.y < y_en {
+                if let Some((i, _)) = hit_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
+                    acts.push(Act::DelHit(*i));
                 }
             }
         }
@@ -552,7 +547,6 @@ impl App {
                     let j = s.hits.iter().position(|h| h.time == t && h.kind == kind).unwrap_or(0);
                     self.sel = Sel::Hit(j);
                 }
-                Act::DelCue(i) => self.delete_cue(i),
                 Act::DelHit(i) => self.delete_hit(i),
             }
         }

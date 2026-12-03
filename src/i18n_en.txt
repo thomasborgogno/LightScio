@@ -896,3 +896,19 @@ Gobo ||| Gobo
 Gobo fisso della ruota dei fari del gruppo (o fascio aperto). I generatori ne scelgono uno a caso per ogni scena. «Non gestito»: il canale resta al valore di riposo. ||| A still gobo of the wheel of the group's lights (or the open beam). The generators pick one at random for every scene. "Not handled": the channel stays at its rest value.
 Colori della ruota ||| Wheel colours
 Modelli aggiornati dalla libreria: {} ||| Models updated from the library: {0}
+verso il pubblico ||| towards the audience
+verso destra ||| to the right
+verso il fondale ||| towards the back
+verso sinistra ||| to the left
+Centro del pan ||| Pan centre
+Inverti ||| Invert
+pan ||| pan
+tilt ||| tilt
+Dove punta la testa con il pan al centro, vista dal pubblico. Dipende da come è montata: col display verso il pubblico, di solito punta di lato. «Trova orientamento» te lo fa scoprire. ||| Where the head points with its pan at the centre, seen from the audience. It depends on how it is mounted: with the display towards the audience it usually points to one side. "Find orientation" finds it out for you.
+Lo show, l'anteprima e le posizioni parlano di direzioni sul palco: questi valori servono solo a tradurle nel pan e tilt della testa sull'uscita DMX. ||| The show, the preview and the positions speak of directions on stage: these values only turn them into the head's own pan and tilt on the DMX output.
+🧭 Trova orientamento… ||| 🧭 Find orientation…
+Le teste selezionate si accendono e si muovono (anche sull'uscita DMX): tu dici dove puntano, e centro del pan e pan invertito si impostano da soli ||| The selected heads light up and move (on the DMX output too): you say where they point, and the pan centre and inverted pan are set by themselves
+Orientamento 1/2 — le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico? ||| Orientation 1/2 — the heads are at the centre of their pan, tilted and lit. Where do they point, seen from the audience?
+Orientamento 2/2 — ora il pan ha girato di un quarto. Dove puntano adesso? ||| Orientation 2/2 — the pan has now turned by a quarter. Where do they point now?
+Dovrebbero aver girato di un quarto, a destra o a sinistra di prima. Riprova, o controlla l'estensione del pan del modello. ||| They should have turned by a quarter, to the right or to the left of before. Try again, or check the pan range of the model.
+Orientamento delle teste salvato: lo show ora punta dove deve ||| Orientation of the heads saved: the show now points where it should
