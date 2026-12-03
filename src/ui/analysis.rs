@@ -139,6 +139,7 @@ impl App {
         // ---------------- selected part
         let mut sec_act: Option<crate::ui::songs::SecAct> = None;
         let mut del_sec = false;
+        let mut relabel: Option<(usize, SectionKind)> = None;
         ui.horizontal(|ui| {
             let si = self.song;
             let sel = self.ed.sel;
@@ -152,11 +153,15 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                     ui.painter().rect_filled(r, 2.0, Color32::from_rgb(c[0], c[1], c[2]));
                     ui.add(egui::TextEdit::singleline(&mut s.label).desired_width(150.0));
+                    let old_kind = s.kind;
                     egui::ComboBox::from_id_salt("ed_kind").selected_text(s.kind.label()).show_ui(ui, |ui| {
                         for k in SectionKind::ALL {
                             ui.selectable_value(&mut s.kind, k, k.label());
                         }
                     });
+                    if s.kind != old_kind {
+                        relabel = Some((i, old_kind));
+                    }
                     ui.label(ts("Intensità"));
                     ui.add(egui::Slider::new(&mut s.intensity, 0.0..=1.0).show_value(false));
                     ui.label(intensity_label(s.intensity));
@@ -190,6 +195,11 @@ impl App {
                 }
             }
         });
+        if let Some((i, old)) = relabel {
+            if let Some(s) = self.cur_song_mut() {
+                relabel_sections(&mut s.sections, i, old);
+            }
+        }
         if let Some(a) = sec_act {
             self.section_action(a);
         }

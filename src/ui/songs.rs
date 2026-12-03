@@ -11,6 +11,24 @@ pub enum SecAct {
     SplitAt(f64),
 }
 
+/// The colours of the generated show: automatic (from the character of the song), all cold,
+/// all warm... It is used by the next generation.
+pub fn mood_combo(ui: &mut egui::Ui, song: &mut Song, id: &str) {
+    let shown = if song.mood == ColorMood::Auto {
+        t(&format!("Secondo il mood del brano ({})", crate::autoshow::auto_mood(song.analysis.as_ref(), &song.name).label().to_lowercase()))
+    } else {
+        song.mood.label().to_string()
+    };
+    ui.label(ts("Colori"));
+    egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+        for m in ColorMood::ALL {
+            ui.selectable_value(&mut song.mood, m, m.label());
+        }
+    })
+    .response
+    .on_hover_text(ts("Colori dello show generato: misti (tavolozze diverse per le parti), oppure tutto il brano sui toni freddi, sui toni caldi, rosso e blu… «Secondo il mood» sceglie una famiglia in base al carattere del brano. Vale dalla prossima generazione."));
+}
+
 impl App {
     pub fn section_action(&mut self, a: SecAct) {
         match a {
@@ -171,6 +189,7 @@ impl App {
                 }
                 ui.separator();
                 let has = song.analysis.is_some();
+                mood_combo(ui, song, "mood_songs");
                 if ui.add_enabled(has, egui::Button::new(ts("✨ Genera lo show (regole)"))).clicked() {
                     gen_rules = true;
                 }

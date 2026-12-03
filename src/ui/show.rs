@@ -3,6 +3,7 @@
 use crate::app::*;
 use crate::i18n::ts;
 use crate::autoshow;
+use crate::model::ColorMood;
 use crate::ui::stage;
 use egui::{vec2, Color32, RichText, Sense};
 
@@ -178,6 +179,16 @@ impl App {
                     self.export_midi(false);
                 }
                 ui.menu_button(ts("✨ Genera show"), |ui| {
+                    if let Some(song) = self.cur_song_mut() {
+                        // colours of the generated show (same choice as in the Songs tab)
+                        let auto = autoshow::auto_mood(song.analysis.as_ref(), &song.name);
+                        ui.label(RichText::new(ts("Colori")).color(Color32::GRAY));
+                        for m in ColorMood::ALL {
+                            let name = if m == ColorMood::Auto { crate::i18n::t(&format!("Secondo il mood del brano ({})", auto.label().to_lowercase())) } else { m.label().to_string() };
+                            ui.selectable_value(&mut song.mood, m, name);
+                        }
+                        ui.separator();
+                    }
                     if ui.button(ts("Con le regole automatiche")).clicked() {
                         self.regenerate_rules();
                         ui.close();

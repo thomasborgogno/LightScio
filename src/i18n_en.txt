@@ -933,3 +933,17 @@ Nessun dispositivo collegato ||| No device connected
 1 dispositivo collegato ||| 1 device connected
 {} dispositivi collegati ||| {0} devices connected
 Su Windows, la prima volta consenti l'accesso alle reti private quando il firewall lo chiede. Chiunque sia sulla stessa rete può aprire la pagina. ||| On Windows, the first time allow access to private networks when the firewall asks. Anyone on the same network can open the page.
+Toni freddi ||| Cold tones
+Toni caldi ||| Warm tones
+Contrasto (strofe fredde, ritornelli caldi) ||| Contrast (cold verses, warm choruses)
+Neon ||| Neon
+Colori dello show generato: misti (tavolozze diverse per le parti), oppure tutto il brano sui toni freddi, sui toni caldi, rosso e blu… «Secondo il mood» sceglie una famiglia in base al carattere del brano. Vale dalla prossima generazione. ||| Colours of the generated show: mixed (different palettes for the parts), or the whole song in cold tones, warm tones, red and blue… "By the mood" picks a family from the character of the song. It applies from the next generation.
+fine audio ||| end of audio
+Colpo finale ||| Final hit
+Misti ||| Mixed
+Secondo il mood del brano ||| By the mood of the song
+Secondo il mood del brano ({}) ||| By the mood of the song ({0})
+Rosso e blu ||| Red and blue
+Inserisce il prisma dei fari del gruppo che ce l'hanno (il fascio si moltiplica). ||| Puts in the prism of the lights of the group that have one (the beam multiplies).
+ferma ||| still
+Velocità di rotazione del prisma: 0 = fermo. ||| Rotation speed of the prism: 0 = still.

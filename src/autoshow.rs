@@ -4,18 +4,49 @@
 use crate::model::*;
 use serde_json::{json, Value};
 
-const PALETTES: &[(&str, [[u8; 3]; 3])] = &[
-    ("Ghiaccio", [[30, 80, 255], [0, 200, 255], [160, 220, 255]]),
-    ("Fuoco", [[255, 40, 0], [255, 140, 0], [255, 210, 80]]),
-    ("Magenta", [[255, 0, 140], [140, 0, 255], [255, 90, 200]]),
-    ("Oceano", [[0, 110, 255], [0, 255, 170], [0, 60, 160]]),
-    ("Tramonto", [[255, 80, 30], [255, 0, 110], [255, 170, 60]]),
-    ("Bosco", [[40, 255, 80], [0, 170, 120], [190, 255, 60]]),
-    ("Viola", [[120, 0, 255], [210, 0, 255], [60, 40, 255]]),
-    ("Rosso", [[255, 0, 0], [200, 0, 40], [255, 70, 40]]),
+/// Palettes by family of tones: a song keeps one family (see `ColorMood`), its parts take
+/// different palettes of it. In every palette the first colour is the main one.
+const COLD: &[[[u8; 3]; 3]] = &[
+    [[30, 80, 255], [0, 200, 255], [160, 220, 255]], // ice
+    [[0, 110, 255], [0, 230, 200], [0, 60, 160]],    // ocean
+    [[90, 0, 255], [40, 60, 255], [170, 0, 255]],    // violet
+    [[0, 40, 200], [0, 150, 255], [110, 0, 255]],    // night
+    [[0, 210, 255], [190, 235, 255], [0, 120, 255]], // arctic
+];
+const WARM: &[[[u8; 3]; 3]] = &[
+    [[255, 40, 0], [255, 140, 0], [255, 210, 80]],  // fire
+    [[255, 0, 0], [200, 0, 40], [255, 70, 40]],     // red
+    [[255, 110, 0], [255, 170, 30], [255, 50, 0]],  // amber
+    [[255, 80, 30], [255, 0, 70], [255, 170, 60]],  // sunset
+    [[255, 180, 50], [255, 120, 10], [255, 225, 140]], // gold
+];
+const RED_BLUE: &[[[u8; 3]; 3]] = &[
+    [[255, 0, 0], [0, 40, 255], [255, 30, 20]],
+    [[0, 40, 255], [255, 0, 0], [0, 110, 255]],
+    [[220, 0, 30], [30, 60, 255], [255, 0, 0]],
+    [[0, 60, 255], [255, 20, 0], [0, 0, 200]],
+];
+/// The palettes of the "mixed" colours (the parts of a song in different families).
+const MIXED: &[[[u8; 3]; 3]] = &[
+    [[30, 80, 255], [0, 200, 255], [160, 220, 255]], // 0 ice
+    [[255, 40, 0], [255, 140, 0], [255, 210, 80]],   // 1 fire
+    [[255, 0, 140], [140, 0, 255], [255, 90, 200]],  // 2 magenta
+    [[0, 110, 255], [0, 255, 170], [0, 60, 160]],    // 3 ocean
+    [[255, 80, 30], [255, 0, 110], [255, 170, 60]],  // 4 sunset
+    [[40, 255, 80], [0, 170, 120], [190, 255, 60]],  // 5 forest
+    [[120, 0, 255], [210, 0, 255], [60, 40, 255]],   // 6 violet
+    [[255, 0, 0], [200, 0, 40], [255, 70, 40]],      // 7 red
+    [[255, 0, 0], [0, 40, 255], [255, 30, 20]],      // 8 red and blue
+];
+const NEON: &[[[u8; 3]; 3]] = &[
+    [[255, 0, 140], [140, 0, 255], [255, 90, 200]], // magenta
+    [[255, 0, 200], [0, 220, 255], [140, 0, 255]],  // neon
+    [[0, 230, 255], [255, 0, 160], [80, 0, 255]],   // cyber
+    [[170, 0, 255], [255, 0, 120], [0, 180, 255]],  // ultraviolet
 ];
 
 const WARM_WHITE: [u8; 3] = [255, 214, 170];
+const NEUTRAL_WHITE: [u8; 3] = [240, 240, 255];
 
 /// A reproducible pseudo random number: the same song gives the same show.
 fn rnd(a: u64, b: u64) -> u64 {
@@ -42,14 +73,50 @@ pub struct Pals {
     verse: [[u8; 3]; 3],
     chorus: [[u8; 3]; 3],
     other: [[u8; 3]; 3],
+    /// White of the front wash (it lights the faces): warmer in warm songs.
+    front: [u8; 3],
 }
 
-fn palettes(song: &Song) -> Pals {
+/// The colours of a song: the choice of the user; "by the mood" becomes one family of tones
+/// that suits its character (energetic rock: warm, or red and blue; ballads, dance and quiet
+/// songs: cold).
+pub fn song_mood(song: &Song) -> ColorMood {
+    if song.mood != ColorMood::Auto {
+        return song.mood;
+    }
+    auto_mood(song.analysis.as_ref(), &song.name)
+}
+
+/// The family of tones that suits a song, from its analysis (the name picks between two
+/// that suit it equally).
+pub fn auto_mood(a: Option<&Analysis>, name: &str) -> ColorMood {
+    let Some(a) = a else { return ColorMood::Contrast };
+    let ch = a.character.as_str();
+    if ch.starts_with("Rock") {
+        if seed(name).is_multiple_of(2) {
+            ColorMood::RedBlue
+        } else {
+            ColorMood::Warm
+        }
+    } else if ch.starts_with("Ballad") || ch.starts_with("Dance") {
+        ColorMood::Cold
+    } else if a.mean_intensity >= 0.45 || a.bpm >= 118.0 {
+        ColorMood::Warm
+    } else {
+        ColorMood::Cold
+    }
+}
+
+type Pal = [[u8; 3]; 3];
+
+/// Palettes of the parts with "mixed" colours, by the character of the song (rock songs often
+/// get red and blue): (verse, chorus, other, intro).
+fn mixed_palettes(song: &Song) -> (Pal, Pal, Pal, Pal) {
     let ch = song.analysis.as_ref().map(|a| a.character.clone()).unwrap_or_default();
     let s = seed(&song.name);
-    let pick = |opts: &[usize], k: usize| PALETTES[opts[(s + k) % opts.len()]].1;
+    let pick = |opts: &[usize], k: usize| MIXED[opts[(s + k) % opts.len()]];
     let (verse, chorus, other) = if ch.starts_with("Rock") {
-        (pick(&[0, 3, 6], 0), pick(&[1, 7, 4], 1), pick(&[2, 6], 2))
+        (pick(&[0, 3, 6, 8], 0), pick(&[1, 7, 4, 8], 1), pick(&[2, 6, 8], 2))
     } else if ch.starts_with("Ballad") {
         (pick(&[0, 3], 0), pick(&[6, 2, 4], 1), pick(&[5, 3], 2))
     } else if ch.starts_with("Dance") {
@@ -57,7 +124,23 @@ fn palettes(song: &Song) -> Pals {
     } else {
         (pick(&[0, 3, 5, 6], 0), pick(&[1, 2, 4, 7], 1), pick(&[6, 5, 2], 2))
     };
-    Pals { cool: pick(&[0, 6, 3], 3), verse, chorus, other }
+    (verse, chorus, other, pick(&[0, 6, 3], 3))
+}
+
+fn palettes(song: &Song) -> Pals {
+    let s = seed(&song.name);
+    let pick = |set: &[Pal], k: usize| set[(s + k) % set.len()];
+    let mood = song_mood(song);
+    let (verse, chorus, other, cool) = match mood {
+        ColorMood::Mixed => mixed_palettes(song),
+        ColorMood::Warm => (pick(WARM, 0), pick(WARM, 1), pick(WARM, 2), pick(WARM, 3)),
+        ColorMood::RedBlue => (pick(RED_BLUE, 0), pick(RED_BLUE, 1), pick(RED_BLUE, 2), pick(RED_BLUE, 1)),
+        ColorMood::Neon => (pick(NEON, 0), pick(NEON, 1), pick(NEON, 2), pick(COLD, 0)),
+        ColorMood::Contrast => (pick(COLD, 0), pick(WARM, 1), pick(NEON, 2), pick(COLD, 3)),
+        ColorMood::Cold | ColorMood::Auto => (pick(COLD, 0), pick(COLD, 1), pick(COLD, 2), pick(COLD, 3)),
+    };
+    let front = if matches!(mood, ColorMood::Cold | ColorMood::Neon) { NEUTRAL_WHITE } else { WARM_WHITE };
+    Pals { cool, verse, chorus, other, front }
 }
 
 fn look(intensity: f32, colors: Vec<[u8; 3]>, effect: Effect, rate: f32) -> GroupLook {
@@ -103,7 +186,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     let front_col = if matches!(kind, SectionKind::Chorus | SectionKind::Solo) && i > 0.6 {
         vec![lighten(pal[0], 0.55)]
     } else {
-        vec![WARM_WHITE]
+        vec![pals.front]
     };
     // front wash lights the band: always steady
     let fw = look(lv, front_col, Effect::Static, 1.0);
@@ -421,23 +504,103 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
     for &(t, d) in &a.stops {
         hits.push(Hit { time: t, kind: HitKind::Blackout, duration: (d - 0.02).max(0.05) });
     }
-    for &(t, strength) in &a.accents {
-        if hits.iter().any(|h| h.kind == HitKind::Blinder && (h.time - t).abs() < 0.3) {
+    // white flashes only where they belong: drum hits standing alone in the quiet...
+    let final_hit = final_ringing_hit(a);
+    for t in isolated_hits(a) {
+        if final_hit.map(|(f, _)| (f - t).abs() < 0.5).unwrap_or(false) || hits.iter().any(|h| (h.time - t).abs() < 0.3) {
             continue;
         }
-        let kind = if strength > 0.75 { HitKind::Blinder } else { HitKind::Flash };
-        hits.push(Hit { time: t, kind, duration: if kind == HitKind::Blinder { 0.2 } else { 0.08 } });
+        hits.push(Hit { time: t, kind: HitKind::Flash, duration: 0.1 });
     }
-    // fade to black at the end
-    let mut end = Cue::blank((a.duration - 0.2).max(0.0), crate::i18n::ts("Buio finale"));
-    end.fix(layout.slots);
-    end.fade = 2.5;
-    if cues.last().map(|c| c.time < end.time - 1.0).unwrap_or(true) {
+    // ...and the last hit of the song that rings on: everything lit, then a fade to black
+    // as long as the ring
+    if let Some((t, ring)) = final_hit {
+        hits.retain(|h| (h.time - t).abs() >= 0.3);
+        hits.push(Hit { time: t, kind: HitKind::Flash, duration: 0.15 });
+        let mut looks = section_looks(SectionKind::Chorus, 1.0, &pals, 0, false);
+        for l in looks.iter_mut() {
+            l.effect = Effect::Static;
+            l.movement = Movement::Still;
+        }
+        looks[GroupKind::Blinders.idx()].intensity = 0.0;
+        looks[GroupKind::Strobes.idx()].intensity = 0.0;
+        cues.retain(|c| c.time < t - 0.05);
+        let mut c = Cue { time: t, name: crate::i18n::ts("Colpo finale").to_string(), fade: 0.0, looks: layout.looks(&looks, salt(cues.len())), channels: vec![] };
+        c.fix(layout.slots);
+        cues.push(c);
+        let mut end = Cue::blank(t + 0.3, crate::i18n::ts("Buio finale"));
+        end.fix(layout.slots);
+        end.fade = (ring - 0.3).clamp(1.0, 12.0);
         cues.push(end);
+    } else {
+        // fade to black at the end
+        let mut end = Cue::blank((a.duration - 0.2).max(0.0), crate::i18n::ts("Buio finale"));
+        end.fix(layout.slots);
+        end.fade = 2.5;
+        if cues.last().map(|c| c.time < end.time - 1.0).unwrap_or(true) {
+            cues.push(end);
+        }
     }
     cues.sort_by(|x, y| x.time.total_cmp(&y.time));
     hits.sort_by(|x, y| x.time.total_cmp(&y.time));
     (cues, hits)
+}
+
+/// The loudest value of the envelope (at ENV_FPS) between two times.
+fn env_max(a: &Analysis, t0: f64, t1: f64) -> f32 {
+    let (i0, i1) = ((t0.max(0.0) * ENV_FPS) as usize, ((t1.max(0.0) * ENV_FPS) as usize + 1).min(a.env.len()));
+    a.env.get(i0..i1).map(|w| w.iter().copied().fold(0.0, f32::max)).unwrap_or(0.0)
+}
+/// How loud the loud parts of the song are.
+fn loud_level(a: &Analysis) -> f32 {
+    let mut v: Vec<f32> = a.env.iter().copied().filter(|x| *x > 0.01).collect();
+    if v.is_empty() {
+        return 1.0;
+    }
+    v.sort_by(|x, y| x.total_cmp(y));
+    v[(v.len() as f32 * 0.9) as usize].max(0.05)
+}
+/// The drum hits (or hits of the whole band) that stand alone: quiet before, quiet again
+/// right after (e.g. hits during a stop, or one bang in a soft part).
+fn isolated_hits(a: &Analysis) -> Vec<f64> {
+    let loud = loud_level(a);
+    let mut cand: Vec<f64> = a.kicks.iter().chain(a.snares.iter()).copied().chain(a.accents.iter().map(|x| x.0)).collect();
+    cand.sort_by(|x, y| x.total_cmp(y));
+    let mut out: Vec<f64> = vec![];
+    for t in cand {
+        if t < 1.0 || t > a.duration - 0.5 || out.last().map(|l| t - l < 0.6).unwrap_or(false) {
+            continue;
+        }
+        let before = env_max(a, t - 0.7, t - 0.12);
+        let peak = env_max(a, t - 0.05, t + 0.2);
+        let after = env_max(a, t + 0.45, t + 1.0);
+        let alone = !a.kicks.iter().chain(a.snares.iter()).any(|&k| (k - t).abs() > 0.08 && (k - t).abs() < 0.45);
+        if peak > 0.55 * loud && before < 0.3 * loud && before < peak * 0.4 && after < 0.4 * loud && alone {
+            out.push(t);
+        }
+    }
+    out
+}
+/// The last hit of the song when it rings on (a final chord / cymbal left to die out): its
+/// time and how long it rings.
+fn final_ringing_hit(a: &Analysis) -> Option<(f64, f64)> {
+    let loud = loud_level(a);
+    let n = a.env.len();
+    // the last loud moment
+    let last = (0..n).rev().find(|&i| a.env[i] > 0.5 * loud)? as f64 / ENV_FPS;
+    // the hit that started it: the last drum hit / accent before, and a loud one
+    let t = a.kicks.iter().chain(a.snares.iter()).copied().chain(a.accents.iter().map(|x| x.0)).filter(|&k| k <= last + 0.1).fold(f64::NAN, f64::max);
+    if t.is_nan() || env_max(a, t - 0.05, t + 0.3) < 0.5 * loud {
+        return None;
+    }
+    // no more playing after it (a song fading out keeps playing softly)
+    if a.kicks.iter().chain(a.snares.iter()).any(|&k| k > t + 0.3) {
+        return None;
+    }
+    // and it rings for a while
+    let ring_end = ((t * ENV_FPS) as usize..n).find(|&i| a.env[i] < 0.08 * loud).map(|i| i as f64 / ENV_FPS).unwrap_or(a.duration);
+    let ring = ring_end - t;
+    (ring >= 1.5).then_some((t, ring))
 }
 
 // ---------------------------------------------------------------- Claude Code
@@ -483,6 +646,16 @@ pub fn claude_prompt(song: &Song, project: &Project, catalog: &[FixtureDef]) -> 
         "duration_s": a.duration, "character": a.character, "sections": sections,
         "accents_s": a.accents.iter().map(|(t, s)| json!([((t*1000.0).round()/1000.0), ((s*100.0).round()/100.0)])).collect::<Vec<_>>(),
         "stops_s": a.stops.iter().map(|(t, d)| json!({"start": (t*1000.0).round()/1000.0, "duration": (d*1000.0).round()/1000.0})).collect::<Vec<_>>(),
+        "isolated_drum_hits_s": isolated_hits(&a).iter().map(|t| (t * 1000.0).round() / 1000.0).collect::<Vec<_>>(),
+        "final_ringing_hit": final_ringing_hit(&a).map(|(t, ring)| json!({"time_s": (t * 1000.0).round() / 1000.0, "rings_for_s": (ring * 10.0).round() / 10.0})),
+        "colour_family": match song_mood(song) {
+            ColorMood::Warm => "warm tones only (reds, oranges, ambers, golds) for the whole song",
+            ColorMood::Cold => "cold tones only (blues, cyans, ice, violets) for the whole song",
+            ColorMood::Neon => "neon tones (magenta, cyan, violet) for the whole song",
+            ColorMood::RedBlue => "red and blue together for the whole song (e.g. red backlight and blue moving heads, alternating red/blue, swapping between parts)",
+            ColorMood::Mixed => "free: different palettes for the parts (e.g. cold verses, warmer choruses); red and blue together suits energetic rock",
+            _ => "contrast: cold tones in verses and calm parts, warm tones in the choruses",
+        },
         "rig_groups": groups,
     });
     format!(
@@ -505,11 +678,13 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - Blinders and Strobes should normally stay at intensity 0 in looks and fire through "hits".
 - Colours must look intentional: never a different colour on the left and on the right half of a group. Use "Same" (all lights alike), or "Alternate" / "Mirror" with at most 2 colours. All the moving heads of a group must always have the same colour ("Same"). Gobos of the moving heads are chosen automatically: do not mention them.
 - "hits" kinds: "Blinder" (audience blinders punch), "Strobe" (strobe burst for "duration" seconds), "Flash" (all fixtures white flash), "Blackout" (everything dark for "duration" — use for stops).
-- Put a Blackout on every stop, a Blinder on the hit right after a stop and on the strongest accents and chorus downbeats. Do not overuse strobe.
+- Put a Blackout on every stop and a Blinder on the hit right after a stop; a Blinder on a chorus downbeat only when the energy really jumps. Do not overuse strobe.
+- "Flash" ONLY on the times in isolated_drum_hits_s (drum hits standing alone in a quiet moment) and on final_ringing_hit if present (then light everything at full on that hit and fade to black for as long as it rings). Never a Flash on ordinary accents or during the song.
+- Colours: follow colour_family for the whole song (vary the shades from part to part, but stay in that family).
 - Intensity: lights that are on are at full intensity (1.0). Only calm parts (a quiet intro or outro, a break, a soft verse) may be softer (0.5-0.75); never a chorus or an energetic part below 1.0. Use round values (two decimals at most). Groups that should be dark get 0: in calm parts some non-essential groups (some moving heads, LED bars, extras) can be off for a lighter picture, but keep the front wash and the backlight on.
 - Match energy: calm sections = slow breath/circles, saturated deep colors, softer intensity; big choruses = brighter colors, bigger and faster moving-head movements, white beams.
 - IMPORTANT: PARs, front wash and LED bars must normally stay steady ("Static", or "Breath" in calm parts). Do NOT make them follow the kick/snare or pulse on the beat: for a rock/pop band that looks like a disco. Use "Snare", "Pulse" or "Chase" only rarely: on a real drum roll or a short transition (last bar before a new part), or for clearly dance/electronic songs.
-- End with a cue that fades everything to black at the end of the song.
+- End with a cue that fades everything to black at the end of the song (cues may go on a little after the end of the audio).
 "#,
         info = serde_json::to_string_pretty(&info).unwrap_or_default(),
         gk = keys.join(", "),
@@ -646,7 +821,7 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
     let dur = song.duration();
     let mut cues = vec![];
     for c in v.get("cues").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
-        let mut t = c.get("time").and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, dur);
+        let mut t = c.get("time").and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, dur + 30.0);
         if let Some(a) = ana {
             if t > 0.05 {
                 t = a.snap(t, 1.0);
@@ -747,7 +922,7 @@ mod tests {
         let g = p.add_group("Spot dietro".into(), GroupKind::HeadsBack);
         p.fixtures.iter_mut().find(|f| f.id == back[1]).unwrap().group = g;
         let layout = Layout::of(&p, &crate::catalog::builtin());
-        let pals = Pals { cool: PALETTES[0].1, verse: PALETTES[1].1, chorus: PALETTES[2].1, other: PALETTES[3].1 };
+        let pals = Pals { cool: COLD[0], verse: WARM[1], chorus: NEON[0], other: COLD[3], front: WARM_WHITE };
         let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.7, &pals, 0, false), 1);
         assert_eq!(looks.len(), p.look_slots());
         let (a, b) = (&looks[GroupKind::HeadsBack.idx()], &looks[g as usize]);
@@ -764,7 +939,7 @@ mod tests {
         let layout = Layout::of(&p, &crate::catalog::builtin());
         let wheel = crate::catalog::builtin().into_iter().find(|d| d.id == "head-spot-11").unwrap().color_wheel;
         assert!(!wheel.is_empty());
-        let pals = Pals { cool: PALETTES[0].1, verse: PALETTES[1].1, chorus: PALETTES[2].1, other: PALETTES[3].1 };
+        let pals = Pals { cool: COLD[0], verse: WARM[1], chorus: NEON[0], other: COLD[3], front: WARM_WHITE };
         let mut gobos = std::collections::BTreeSet::new();
         let mut spreads = std::collections::HashSet::new();
         for salt in 0..40u64 {
@@ -792,5 +967,83 @@ mod tests {
         }
         assert!(gobos.len() >= 5, "the gobos vary: {gobos:?}");
         assert_eq!(spreads.len(), 3, "all the colour layouts are used: {spreads:?}");
+    }
+
+    /// 56 s: loud playing with accents, a quiet bar with one drum hit alone, loud again and a
+    /// last hit left to ring for about 4 s.
+    fn song_with_hits() -> Song {
+        let n = (56.0 * ENV_FPS) as usize;
+        let env: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f64 / ENV_FPS;
+                if t < 40.0 || (44.0..50.0).contains(&t) {
+                    0.8
+                } else if (42.0..42.2).contains(&t) {
+                    0.9
+                } else if t >= 50.0 {
+                    (0.9 * (1.0 - (t - 50.0) / 4.0)).max(0.0) as f32
+                } else {
+                    0.05
+                }
+            })
+            .collect();
+        let mut kicks: Vec<f64> = (0..80).map(|k| k as f64 * 0.5).collect();
+        kicks.extend((0..=12).map(|k| 44.0 + k as f64 * 0.5));
+        kicks.push(42.0);
+        kicks.sort_by(|a, b| a.total_cmp(b));
+        let a = Analysis { bpm: 120.0, beats_per_bar: 4, duration: 56.0, env, kicks, accents: vec![(10.0, 0.6), (20.0, 0.7), (30.0, 0.8)], character: "Pop / groove medio".into(), ..Default::default() };
+        let mut s = Song::new("hits", 0);
+        s.analysis = Some(a);
+        s.sections = vec![
+            Section { start: 0.0, end: 40.0, kind: SectionKind::Verse, label: "Strofa".into(), intensity: 0.6 },
+            Section { start: 40.0, end: 44.0, kind: SectionKind::Break, label: "Break".into(), intensity: 0.15 },
+            Section { start: 44.0, end: 56.0, kind: SectionKind::Chorus, label: "Ritornello".into(), intensity: 0.9 },
+        ];
+        s
+    }
+
+    #[test]
+    fn flashes_only_on_hits_alone_and_on_the_last_ringing_hit() {
+        let song = song_with_hits();
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let (cues, hits) = generate(&song, &Layout::of(&p, &crate::catalog::builtin()));
+        let flashes: Vec<f64> = hits.iter().filter(|h| h.kind == HitKind::Flash).map(|h| h.time).collect();
+        assert_eq!(flashes, vec![42.0, 50.0], "no flash on the accents of the loud part");
+        let last = &cues[cues.len() - 2..];
+        assert_eq!((last[0].time, last[0].name.as_str()), (50.0, "Colpo finale"));
+        assert!(last[0].looks.iter().any(|l| l.intensity == 1.0));
+        assert_eq!(last[1].name, "Buio finale");
+        assert!((last[1].time + last[1].fade - 53.7).abs() < 0.2, "the fade lasts as long as the ring: {}", last[1].fade);
+        // a song that fades out while still playing has no final hit
+        let mut fading = song.clone();
+        fading.analysis.as_mut().unwrap().kicks.extend([51.0, 52.0, 53.0]);
+        assert_eq!(final_ringing_hit(fading.analysis.as_ref().unwrap()), None);
+    }
+
+    #[test]
+    fn a_song_keeps_one_family_of_colours() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let layout = Layout::of(&p, &crate::catalog::builtin());
+        let mut song = song_with_hits();
+        for (mood, warm) in [(ColorMood::Warm, true), (ColorMood::Cold, false)] {
+            song.mood = mood;
+            let (cues, _) = generate(&song, &layout);
+            for c in &cues {
+                let l = &c.looks[GroupKind::BackWash.idx()];
+                // (white is for every song: drum rolls, the final hit)
+                for col in l.colors.iter().filter(|col| l.intensity > 0.0 && !(col[0] == col[1] && col[1] == col[2])) {
+                    assert_eq!(col[0] > col[2], warm, "{mood:?}: {col:?} in «{}»", c.name);
+                }
+            }
+        }
+        // automatic: energetic rock is warm, a ballad is cold
+        let mut a = song.analysis.clone().unwrap();
+        a.character = "Rock / energico".into();
+        assert!(matches!(auto_mood(Some(&a), "x"), ColorMood::Warm | ColorMood::RedBlue));
+        a.character = "Ballad / tranquillo".into();
+        assert_eq!(auto_mood(Some(&a), "x"), ColorMood::Cold);
+        assert_eq!(Song::new("x", 0).mood, ColorMood::Mixed, "mixed colours by default");
     }
 }

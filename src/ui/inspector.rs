@@ -47,6 +47,8 @@ struct GroupRow {
     gobos: Vec<String>,
     /// Colours of the wheel of its spots (when their colour comes from a wheel): the only ones they can show.
     wheel: Vec<[u8; 3]>,
+    /// Some of its lights have a prism (and it can turn).
+    prism: (bool, bool),
 }
 
 fn rate_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut f32, opts: &[(f32, &'static str)]) {
@@ -136,6 +138,12 @@ impl App {
                 *sec = b;
             }
         });
+        // a new kind: the default names follow it (after the undo snapshot above)
+        if let Some(b) = &edit {
+            if let Some(s) = self.cur_song_mut() {
+                relabel_sections(&mut s.sections, i, b.kind);
+            }
+        }
         if let Some(t) = jump {
             self.seek(t);
             self.play();
@@ -229,7 +237,9 @@ impl App {
                     .collect();
                 let gobos = members.iter().find_map(|f| Some(self.project.def(&self.catalog, &f.def_id)?.gobo_choices()).filter(|c| !c.is_empty())).unwrap_or_default().into_iter().map(|c| c.name).collect();
                 let wheel = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb()).map(|d| d.color_wheel.iter().map(|s| s.color).collect::<Vec<_>>()).unwrap_or_default();
-                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel }
+                let defs: Vec<&FixtureDef> = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).collect();
+                let prism = (defs.iter().any(|d| d.has_prism()), defs.iter().any(|d| d.prism_rotates()));
+                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism }
             })
             .collect();
         let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
@@ -306,7 +316,7 @@ impl App {
                 }
             });
             ui.separator();
-            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel } in &groups {
+            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism } in &groups {
                 if *count == 0 && !show_all {
                     continue;
                 }
@@ -411,6 +421,16 @@ impl App {
                                 })
                                 .response
                                 .on_hover_text(ts("Gobo fisso della ruota dei fari del gruppo (o fascio aperto). I generatori ne scelgono uno a caso per ogni scena. «Non gestito»: il canale resta al valore di riposo."));
+                            });
+                        }
+                        if prism.0 {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut look.prism, ts("Prisma")).on_hover_text(ts("Inserisce il prisma dei fari del gruppo che ce l'hanno (il fascio si moltiplica)."));
+                                if look.prism && prism.1 {
+                                    ui.label(ts("Rotazione"));
+                                    ui.add(egui::Slider::new(&mut look.prism_rotate, 0.0..=1.0).fixed_decimals(2).custom_formatter(|v, _| if v <= 0.0 { ts("ferma").to_string() } else { format!("{:.0}%", v * 100.0) }))
+                                        .on_hover_text(ts("Velocità di rotazione del prisma: 0 = fermo."));
+                                }
                             });
                         }
                         ui.horizontal(|ui| {

@@ -20,6 +20,9 @@ pub struct FxState {
     pub gobo_shake: bool,
     /// DMX channel (index in the model) and value a scene gave to the gobo wheel.
     pub gobo_dmx: Option<(u16, u8)>,
+    /// Prism in the beam, and how fast it turns (0 = still, 1 = fastest).
+    pub prism: bool,
+    pub prism_rot: f32,
 }
 
 impl FxState {
@@ -34,6 +37,8 @@ impl FxState {
             gobo: if k < 0.5 { a.gobo } else { b.gobo },
             gobo_shake: if k < 0.5 { a.gobo_shake } else { b.gobo_shake },
             gobo_dmx: if k < 0.5 { a.gobo_dmx } else { b.gobo_dmx },
+            prism: if k < 0.5 { a.prism } else { b.prism },
+            prism_rot: if k < 0.5 { a.prism_rot } else { b.prism_rot },
         }
     }
 }
@@ -157,7 +162,7 @@ fn look_state(
             0.15 + 0.85 * hash(slot * 131 + k as u64 * 7 + inst.id as u64).powf(2.0)
         }
     };
-    let mut st = FxState { rgb, dim: look.intensity * m, pan: inst.aim_pan, tilt: inst.aim_tilt, strobe: look.strobe, ..Default::default() };
+    let mut st = FxState { rgb, dim: look.intensity * m, pan: inst.aim_pan, tilt: inst.aim_tilt, strobe: look.strobe, prism: look.prism, prism_rot: look.prism_rotate, ..Default::default() };
     // the gobo the scene asks for: a still one, or the open beam
     if let (Some(pick), Some(d)) = (look.gobo, def) {
         let choices = d.gobo_choices();
@@ -515,9 +520,14 @@ pub fn write_dmx(def: &FixtureDef, inst: &FixtureInstance, st: &FxState, uni: &m
     let (pan, tilt) = to_head(inst, def.pan_range, st.pan, st.tilt);
     let pan16 = (((pan + def.pan_range * 0.5) / def.pan_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
     let tilt16 = (((tilt + def.tilt_range * 0.5) / def.tilt_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
+    let prism = def.prism_dmx(st.prism, st.prism_rot);
     for (i, c) in def.channels.iter().enumerate() {
         let a = inst.address as usize + i;
         if a == 0 || a > 512 {
+            continue;
+        }
+        if let Some(&(_, v)) = prism.iter().find(|x| x.0 == i) {
+            uni[a - 1] = v;
             continue;
         }
         let v = match c.kind {
@@ -738,6 +748,14 @@ fn read_dmx(def: &FixtureDef, inst: &FixtureInstance, uni: &[u8; 512], touched: 
     if has(K::Strobe) {
         let v = raw(K::Strobe).unwrap_or(0);
         st.strobe = if v >= 10 { ((v - 10) as f32 / 245.0).max(0.05) } else { 0.0 };
+    }
+    if has(K::Prism) {
+        if let Some(i) = def.channels.iter().position(|c| c.kind == K::Prism) {
+            let a = inst.address as usize + i;
+            if (1..=512).contains(&a) {
+                (st.prism, st.prism_rot) = def.prism_at(i, uni[a - 1]);
+            }
+        }
     }
     if has(K::Gobo) {
         // the first gobo channel that selects a gobo wins

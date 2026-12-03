@@ -84,7 +84,9 @@ impl App {
     pub fn timeline(&mut self, ui: &mut egui::Ui, view_h: f32) {
         let Some(song) = self.project.songs.get(self.song) else { return };
         let ana = song.analysis.clone().unwrap_or(Analysis { bpm: 120.0, beats_per_bar: 4, duration: song.duration(), ..Default::default() });
-        let dur = song.duration();
+        // room after the audio (and after the last scene): scenes can go on after the end of the track
+        let audio_end = song.duration();
+        let dur = song.show_end() + 20.0;
         let view = self.project.view.clone();
         let visible: Vec<usize> = (0..song.tracks.len()).filter(|&i| !song.tracks[i].hidden).collect();
         let ntr = visible.len();
@@ -179,6 +181,16 @@ impl App {
                 let (lo, hi) = lanes::lane_limits(lane);
                 let k = if lane == Lane::Track { (row + 1) as f32 } else { 1.0 };
                 *lanes::lane_height(&mut self.project.view, lane) = (h0 + (p.y - y0) / k).clamp(lo, hi);
+            }
+        }
+
+        // after the end of the audio: darker, with a line where it ends
+        if song.analysis.is_some() {
+            let xe = tx(audio_end);
+            if xe < rect.right() {
+                painter_c.rect_filled(Rect::from_min_max(pos2(xe.max(x0), y_ruler), pos2(rect.right(), y_end)), 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 90));
+                painter_c.line_segment([pos2(xe, y_ruler), pos2(xe, y_end)], Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 140)));
+                painter_c.text(pos2(xe + 4.0, y_ruler + 2.0), egui::Align2::LEFT_TOP, ts("fine audio"), egui::FontId::proportional(10.0), Color32::from_rgb(150, 150, 165));
             }
         }
 

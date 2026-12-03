@@ -584,7 +584,7 @@ impl App {
     pub fn play(&mut self) {
         self.play_until = None;
         let pos = self.now();
-        let dur = self.cur_song().map(|s| s.duration()).unwrap_or(0.0);
+        let dur = self.cur_song().map(|s| s.show_end()).unwrap_or(0.0);
         let pos = if pos >= dur - 0.05 { 0.0 } else { pos };
         // without audio files on this computer the lights still run (silent show)
         let has_tracks = self
@@ -836,7 +836,7 @@ impl App {
             self.player.stop();
         }
         if playing && !by_midi {
-            let dur = self.cur_song().map(|s| s.duration()).unwrap_or(0.0);
+            let dur = self.cur_song().map(|s| s.show_end()).unwrap_or(0.0);
             if pos > dur + 0.5 || self.play_until.map(|u| pos >= u).unwrap_or(false) {
                 self.pause();
                 self.play_until = None;

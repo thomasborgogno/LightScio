@@ -302,15 +302,11 @@ pub fn draw_perspective(
         }
         let end = [start[0] + dir[0] * len, start[1] + dir[1] * len, start[2] + dir[2] * len];
         let s0 = cam.p(start[0], start[1], start[2]);
-        let s1 = cam.p(end[0], end[1], end[2]);
-        let dv = s1 - s0;
-        if dv.length() < 1.0 {
+        if (cam.p(end[0], end[1], end[2]) - s0).length() < 1.0 {
             continue;
         }
-        let perp = vec2(-dv.y, dv.x).normalized();
         let half = (angle * 0.5).to_radians().tan();
         let w0 = 0.08 * cam.scale_at(start[1]);
-        let w1 = (len * half).max(0.08) * cam.scale_at(end[1]);
         // the gobo of the fixture (from the wheel slot its channel selects): an image of the
         // library, or a made-up pattern when the library does not have it
         let gobo = s.gobo.and_then(|at| Some((at, def?.wheels.get(at.0 as usize)?.slots.get(at.1 as usize)?))).filter(|(_, sl)| sl.typ == "Gobo").map(|(at, sl)| gobos.image(&ctx, sl, at));
@@ -323,67 +319,83 @@ pub fn draw_perspective(
             FixtureKind::MovingSpot => BeamLook::Spot,
             _ => BeamLook::Plain,
         };
-        let mut mesh = egui::Mesh::default();
-        match look {
-            BeamLook::Wash => {
-                // soft and wide: no edges, the light fades towards the sides and along the beam
-                let a = 0.17 * dim;
-                let soft = |k: f32| (0..17).map(|i| (-k * (i as f32 / 8.0 - 1.0).powi(2)).exp()).collect::<Vec<_>>();
-                beam_strip(&mut mesh, s0, s1, perp, w0 * 2.2, w1 * 1.8, &soft(1.6), s.rgb, a * 0.35, a * 0.03);
-                beam_strip(&mut mesh, s0, s1, perp, w0 * 1.4, w1 * 1.15, &soft(3.0), s.rgb, a, a * 0.08);
-            }
-            BeamLook::Spot => {
-                // a sharp cone that carries far; through a gobo the haze shows its openings as rays
-                let a = 0.22 * dim;
-                let across: Vec<f32> = match gobo {
-                    Some(g) => g.profile(spin, 40).iter().map(|v| 0.1 + 0.9 * v).collect(),
-                    None => (0..17).map(|i| 0.72 + 0.28 * (1.0 - (i as f32 / 8.0 - 1.0).powi(2))).collect(),
-                };
-                beam_strip(&mut mesh, s0, s1, perp, w0, w1, &across, s.rgb, a, a * 0.28);
-                let edge = (0.9 * a).min(0.6);
-                for side in [1.0f32, -1.0] {
-                    beam_strip(&mut mesh, s0 + perp * (w0 * side), s1 + perp * (w1 * side), perp, 0.5, 0.8, &[1.0, 1.0], s.rgb, edge, edge * 0.25);
+        // a prism splits the beam in three, turning with the prism
+        let ends: Vec<[f32; 3]> = if s.prism {
+            let r = (len * half).max(0.08) * 1.4;
+            let ph = time as f32 * s.prism_rot * 5.0;
+            (0..3).map(|k| ph + k as f32 * std::f32::consts::TAU / 3.0).map(|a| [end[0] + a.cos() * r, end[1] + a.sin() * r * 0.6, end[2]]).collect()
+        } else {
+            vec![end]
+        };
+        let (dim, narrow_k) = if s.prism { (dim * 0.6, 0.6) } else { (dim, 1.0) };
+        for end in ends {
+            let s1 = cam.p(end[0], end[1], end[2]);
+            let dv = s1 - s0;
+            let perp = vec2(-dv.y, dv.x).normalized();
+            let w1 = (len * half * narrow_k).max(0.08) * cam.scale_at(end[1]);
+            let r_floor = (len * half * narrow_k).max(0.1);
+            let mut mesh = egui::Mesh::default();
+            match look {
+                BeamLook::Wash => {
+                    // soft and wide: no edges, the light fades towards the sides and along the beam
+                    let a = 0.17 * dim;
+                    let soft = |k: f32| (0..17).map(|i| (-k * (i as f32 / 8.0 - 1.0).powi(2)).exp()).collect::<Vec<_>>();
+                    beam_strip(&mut mesh, s0, s1, perp, w0 * 2.2, w1 * 1.8, &soft(1.6), s.rgb, a * 0.35, a * 0.03);
+                    beam_strip(&mut mesh, s0, s1, perp, w0 * 1.4, w1 * 1.15, &soft(3.0), s.rgb, a, a * 0.08);
                 }
-            }
-            BeamLook::Plain => {
-                let narrow = angle < 12.0;
-                let base_a = if narrow { 0.42 } else if kind == FixtureKind::Blinder { 0.12 } else { 0.2 } * dim;
-                beam_strip(&mut mesh, s0, s1, perp, w0, w1, &[1.0, 1.0], s.rgb, base_a, base_a * 0.08);
-                // brighter core
-                beam_strip(&mut mesh, s0, s1, perp, w0 * 0.5, w1 * 0.35, &[1.0, 1.0], s.rgb, (base_a * 1.4).min(0.9), base_a * 0.15);
-            }
-        }
-        painter.add(Shape::mesh(mesh));
-        if hits_floor {
-            let r = (len * half).max(0.1);
-            let c = cam.p(end[0], end[1], 0.0);
-            let sc = cam.scale_at(end[1]);
-            match (look, gobo) {
-                (_, Some(g)) => {
-                    // faint halo, and the pattern: a square image squashed into the ellipse of the spot
-                    painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.06 * dim)));
-                    let (sn, cs) = spin.sin_cos();
-                    let corner = |x: f32, y: f32| pos2(c.x + (x * cs - y * sn) * r * sc, c.y + (x * sn + y * cs) * r * sc * 0.28);
-                    let col = rgba(s.rgb, 0.8 * dim);
-                    let mut m = egui::Mesh::with_texture(g.tex.id());
-                    for (x, y, u, v) in [(-1.0, -1.0, 0.0, 0.0), (1.0, -1.0, 1.0, 0.0), (1.0, 1.0, 1.0, 1.0), (-1.0, 1.0, 0.0, 1.0)] {
-                        m.vertices.push(egui::epaint::Vertex { pos: corner(x, y), uv: pos2(u, v), color: col });
+                BeamLook::Spot => {
+                    // a sharp cone that carries far; through a gobo the haze shows its openings as rays
+                    let a = 0.22 * dim;
+                    let across: Vec<f32> = match gobo {
+                        Some(g) => g.profile(spin, 40).iter().map(|v| 0.1 + 0.9 * v).collect(),
+                        None => (0..17).map(|i| 0.72 + 0.28 * (1.0 - (i as f32 / 8.0 - 1.0).powi(2))).collect(),
+                    };
+                    beam_strip(&mut mesh, s0, s1, perp, w0, w1, &across, s.rgb, a, a * 0.28);
+                    let edge = (0.9 * a).min(0.6);
+                    for side in [1.0f32, -1.0] {
+                        beam_strip(&mut mesh, s0 + perp * (w0 * side), s1 + perp * (w1 * side), perp, 0.5, 0.8, &[1.0, 1.0], s.rgb, edge, edge * 0.25);
                     }
-                    m.add_triangle(0, 1, 2);
-                    m.add_triangle(0, 2, 3);
-                    painter.add(Shape::mesh(m));
                 }
-                (BeamLook::Wash, None) => {
-                    // a wide pool, bright in the middle and fading out
-                    painter.add(soft_pool(c, r * 1.5 * sc, r * 1.5 * sc * 0.28, s.rgb, 0.42 * dim));
+                BeamLook::Plain => {
+                    let narrow = angle < 12.0;
+                    let base_a = if narrow { 0.42 } else if kind == FixtureKind::Blinder { 0.12 } else { 0.2 } * dim;
+                    beam_strip(&mut mesh, s0, s1, perp, w0, w1, &[1.0, 1.0], s.rgb, base_a, base_a * 0.08);
+                    // brighter core
+                    beam_strip(&mut mesh, s0, s1, perp, w0 * 0.5, w1 * 0.35, &[1.0, 1.0], s.rgb, (base_a * 1.4).min(0.9), base_a * 0.15);
                 }
-                (BeamLook::Spot, None) => {
-                    // a disc with a sharp edge
-                    painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.4 * dim)));
-                    painter.add(Shape::ellipse_stroke(c, vec2(r * sc, r * sc * 0.28), Stroke::new(1.2_f32, rgba(s.rgb, 0.7 * dim))));
-                }
-                (BeamLook::Plain, None) => {
-                    painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.35 * dim)));
+            }
+            painter.add(Shape::mesh(mesh));
+            if hits_floor {
+                let r = r_floor;
+                let c = cam.p(end[0], end[1], 0.0);
+                let sc = cam.scale_at(end[1]);
+                match (look, gobo) {
+                    (_, Some(g)) => {
+                        // faint halo, and the pattern: a square image squashed into the ellipse of the spot
+                        painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.06 * dim)));
+                        let (sn, cs) = spin.sin_cos();
+                        let corner = |x: f32, y: f32| pos2(c.x + (x * cs - y * sn) * r * sc, c.y + (x * sn + y * cs) * r * sc * 0.28);
+                        let col = rgba(s.rgb, 0.8 * dim);
+                        let mut m = egui::Mesh::with_texture(g.tex.id());
+                        for (x, y, u, v) in [(-1.0, -1.0, 0.0, 0.0), (1.0, -1.0, 1.0, 0.0), (1.0, 1.0, 1.0, 1.0), (-1.0, 1.0, 0.0, 1.0)] {
+                            m.vertices.push(egui::epaint::Vertex { pos: corner(x, y), uv: pos2(u, v), color: col });
+                        }
+                        m.add_triangle(0, 1, 2);
+                        m.add_triangle(0, 2, 3);
+                        painter.add(Shape::mesh(m));
+                    }
+                    (BeamLook::Wash, None) => {
+                        // a wide pool, bright in the middle and fading out
+                        painter.add(soft_pool(c, r * 1.5 * sc, r * 1.5 * sc * 0.28, s.rgb, 0.42 * dim));
+                    }
+                    (BeamLook::Spot, None) => {
+                        // a disc with a sharp edge
+                        painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.4 * dim)));
+                        painter.add(Shape::ellipse_stroke(c, vec2(r * sc, r * sc * 0.28), Stroke::new(1.2_f32, rgba(s.rgb, 0.7 * dim))));
+                    }
+                    (BeamLook::Plain, None) => {
+                        painter.add(ellipse(c, r * sc, r * sc * 0.28, rgba(s.rgb, 0.35 * dim)));
+                    }
                 }
             }
         }

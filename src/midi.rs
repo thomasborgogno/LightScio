@@ -84,7 +84,8 @@ pub fn export_song(song: &Song, settings: &Settings) -> (Vec<u8>, Vec<ExportEven
         list.push(ExportEvent { time: c.time, what: format!("Nota {i} → scena «{}»", c.name) });
     }
     if settings.stop_note_at_end {
-        let end = song.duration();
+        // after the audio, or after the last scene when the scenes go on after it
+        let end = song.show_end();
         note(&mut t1, ticks(end), NOTE_STOP);
         list.push(ExportEvent { time: end, what: format!("Nota {NOTE_STOP} (fine show)") });
     }

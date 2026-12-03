@@ -146,6 +146,16 @@ pub struct GroupLook {
     /// of choices so any number works for any model. None = the channel stays at rest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gobo: Option<u32>,
+    /// Prism of the moving heads in the beam.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prism: bool,
+    /// How fast the prism turns: 0 = still, 1 = fastest.
+    #[serde(skip_serializing_if = "is_zero_f32")]
+    pub prism_rotate: f32,
+}
+
+fn is_zero_f32(x: &f32) -> bool {
+    *x == 0.0
 }
 
 impl Default for GroupLook {
@@ -165,6 +175,8 @@ impl Default for GroupLook {
             mirror: false,
             position: None,
             gobo: None,
+            prism: false,
+            prism_rotate: 0.0,
         }
     }
 }

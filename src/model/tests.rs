@@ -128,3 +128,78 @@ fn free_tempo_songs_do_not_snap() {
     assert!(!old.free_time);
 }
 
+
+#[test]
+fn a_part_takes_the_name_of_its_new_kind() {
+    let sec = |kind: SectionKind, label: &str| Section { start: 0.0, end: 1.0, kind, label: label.into(), intensity: 0.5 };
+    let mut v = vec![
+        sec(SectionKind::Verse, "Strofa 1"),
+        sec(SectionKind::Chorus, "Ritornello"),
+        sec(SectionKind::Verse, "Strofa 2"),
+        sec(SectionKind::Verse, "Strofa 3"),
+    ];
+    v[2].kind = SectionKind::Chorus;
+    relabel_sections(&mut v, 2, SectionKind::Verse);
+    let names: Vec<&str> = v.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(names, ["Strofa 1", "Ritornello 1", "Ritornello 2", "Strofa 2"]);
+    // a name written by hand stays
+    v[3].label = "Strofa lenta".into();
+    v[3].kind = SectionKind::Bridge;
+    relabel_sections(&mut v, 3, SectionKind::Verse);
+    assert_eq!(v[3].label, "Strofa lenta");
+    assert_eq!(v[0].label, "Strofa 1", "the others keep their names when the changed one is custom");
+}
+
+#[test]
+fn the_show_can_go_on_after_the_audio() {
+    let mut s = Song::new("t", 0);
+    s.analysis = Some(Analysis { bpm: 120.0, beats_per_bar: 4, duration: 100.0, ..Default::default() });
+    s.cues.push(Cue::blank(10.0, "a"));
+    assert_eq!(s.show_end(), 100.0);
+    let mut c = Cue::blank(104.0, "applausi");
+    c.fade = 1.0;
+    s.cues.push(c);
+    assert_eq!(s.duration(), 100.0, "the audio is still 100 s");
+    assert_eq!(s.show_end(), 107.0);
+}
+
+#[test]
+fn the_prism_of_a_scene_goes_to_the_right_dmx_values() {
+    let base = crate::catalog::builtin().into_iter().find(|d| d.id == "head-spot-11").unwrap();
+    let cap = |start: u8, end: u8, typ: &str, values: &str, comment: &str| CapInfo { start, end, typ: typ.into(), values: values.into(), comment: comment.into(), ..Default::default() };
+    // one channel: out, in, in and turning (like the U`King spot)
+    let one = FixtureDef {
+        channels: vec![
+            ch("Dimmer", ChannelKind::Dimmer, 0),
+            ChannelDef { caps: vec![cap(0, 9, "NoFunction", "", ""), cap(10, 128, "Prism", "", ""), cap(129, 255, "Prism", "slow CW → fast CW", "Prism rotation")], ..ch("Prism", ChannelKind::Prism, 0) },
+        ],
+        ..base.clone()
+    };
+    assert!(one.has_prism() && one.prism_rotates());
+    assert_eq!(one.prism_dmx(false, 0.0), vec![(1, 0)]);
+    assert_eq!(one.prism_dmx(true, 0.0), vec![(1, 69)]);
+    assert_eq!(one.prism_dmx(true, 1.0), vec![(1, 255)]);
+    assert_eq!(one.prism_dmx(true, 0.5), vec![(1, 192)]);
+    assert_eq!(one.prism_at(1, 192), (true, 0.5));
+    assert_eq!(one.prism_at(1, 50), (true, 0.0));
+    assert_eq!(one.prism_at(1, 3), (false, 0.0));
+    // a separate rotation channel described by the library ("fast → slow")
+    let two = FixtureDef {
+        channels: vec![
+            ChannelDef { caps: vec![cap(0, 127, "NoFunction", "", ""), cap(128, 255, "Prism", "", "")], ..ch("Prism", ChannelKind::Prism, 0) },
+            ChannelDef { caps: vec![cap(0, 4, "NoFunction", "", ""), cap(5, 255, "PrismRotation", "fast CW → slow CW", "")], ..ch("Prism Rotation", ChannelKind::Other, 0) },
+        ],
+        ..base.clone()
+    };
+    assert!(two.prism_rotates());
+    assert_eq!(two.prism_dmx(true, 0.0), vec![(0, 191), (1, 0)]);
+    assert_eq!(two.prism_dmx(true, 1.0), vec![(0, 191), (1, 5)], "fastest = first value");
+    assert_eq!(two.prism_dmx(false, 1.0), vec![(0, 0), (1, 0)], "out: it does not turn");
+    // no data sheet (built-in beam): in from the middle, rotation channel found by its name
+    let beam = crate::catalog::builtin().into_iter().find(|d| d.id == "head-beam-16").unwrap();
+    let (p, r) = (beam.channels.iter().position(|c| c.kind == ChannelKind::Prism).unwrap(), beam.channels.iter().position(|c| c.name.contains("prisma") || c.name.contains("prism") && c.kind == ChannelKind::Other).unwrap());
+    assert_eq!(beam.prism_dmx(true, 0.0), vec![(p, 128), (r, 0)]);
+    assert_eq!(beam.prism_dmx(true, 1.0), vec![(p, 128), (r, 255)]);
+    // a PAR has nothing to do
+    assert!(crate::catalog::builtin().iter().find(|d| !d.has_prism()).unwrap().prism_dmx(true, 1.0).is_empty());
+}

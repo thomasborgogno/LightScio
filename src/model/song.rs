@@ -156,6 +156,69 @@ pub fn intensity_label(i: f32) -> &'static str {
     }
 }
 
+/// Whether a part name is still the default one of its kind ("Strofa", "Strofa 2"...).
+fn is_default_label(label: &str, kind: SectionKind) -> bool {
+    let base = kind.label();
+    let l = label.trim();
+    l.is_empty() || l == base || l.strip_prefix(base).and_then(|r| r.strip_prefix(' ')).map(|n| n.parse::<u32>().is_ok()).unwrap_or(false)
+}
+
+/// After the kind of part `i` changed from `old`: the parts whose name is still the default
+/// one get the name of their kind again, numbered ("Ritornello 2"). Names written by hand stay.
+pub fn relabel_sections(sections: &mut [Section], i: usize, old: SectionKind) {
+    let Some(new) = sections.get(i).map(|s| s.kind) else { return };
+    if new == old || !is_default_label(&sections[i].label, old) {
+        return;
+    }
+    sections[i].label.clear();
+    for kind in [old, new] {
+        let total = sections.iter().filter(|s| s.kind == kind).count();
+        let mut n = 0;
+        for s in sections.iter_mut().filter(|s| s.kind == kind) {
+            n += 1;
+            if is_default_label(&s.label, kind) {
+                s.label = if total > 1 { format!("{} {}", kind.label(), n) } else { kind.label().to_string() };
+            }
+        }
+    }
+}
+
+/// The colours of the generated show of a song.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default, Hash)]
+pub enum ColorMood {
+    /// Different palettes for the parts (cold verses, warmer choruses…), by the character of
+    /// the song: colourful.
+    #[default]
+    Mixed,
+    /// One family of tones for the whole song, chosen from its character.
+    Auto,
+    /// Blues, cyans, violets.
+    Cold,
+    /// Reds, oranges, ambers.
+    Warm,
+    /// Red and blue together (a classic for energetic rock).
+    RedBlue,
+    /// Cold verses, warm choruses.
+    Contrast,
+    /// Magenta, cyan, violet.
+    Neon,
+}
+
+impl ColorMood {
+    pub const ALL: [ColorMood; 7] = [ColorMood::Mixed, ColorMood::Auto, ColorMood::Cold, ColorMood::Warm, ColorMood::RedBlue, ColorMood::Contrast, ColorMood::Neon];
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorMood::Mixed => ts("Misti"),
+            ColorMood::Auto => ts("Secondo il mood del brano"),
+            ColorMood::Cold => ts("Toni freddi"),
+            ColorMood::Warm => ts("Toni caldi"),
+            ColorMood::RedBlue => ts("Rosso e blu"),
+            ColorMood::Contrast => ts("Contrasto (strofe fredde, ritornelli caldi)"),
+            ColorMood::Neon => ts("Neon"),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Section {
     pub start: f64,
@@ -211,6 +274,13 @@ pub struct Song {
     pub hits: Vec<Hit>,
     /// MIDI Program Change that selects this song in live (0..127).
     pub program: u8,
+    /// Colours of the generated show.
+    #[serde(default, skip_serializing_if = "is_mixed")]
+    pub mood: ColorMood,
+}
+
+fn is_mixed(m: &ColorMood) -> bool {
+    *m == ColorMood::Mixed
 }
 
 impl Song {
@@ -223,6 +293,7 @@ impl Song {
             cues: vec![],
             hits: vec![],
             program,
+            mood: ColorMood::Mixed,
         }
     }
     pub fn duration(&self) -> f64 {
@@ -233,6 +304,16 @@ impl Song {
                 let last = self.cues.iter().map(|c| c.time).chain(self.hits.iter().map(|h| h.time + h.duration)).fold(0.0, f64::max);
                 (last + 60.0).max(600.0)
             }
+        }
+    }
+    /// Where the show ends: the end of the audio, or later when scenes or hits go on after it.
+    pub fn show_end(&self) -> f64 {
+        let audio = self.duration();
+        let last = self.cues.iter().map(|c| c.time + c.fade).chain(self.hits.iter().map(|h| h.time + h.duration)).fold(0.0, f64::max);
+        if last > audio - 0.01 {
+            last + 2.0
+        } else {
+            audio
         }
     }
     pub fn sort(&mut self) {

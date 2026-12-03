@@ -399,7 +399,99 @@ impl FixtureDef {
     }
 }
 
+/// A range of a prism channel that turns the prism (and how: slow → fast or fast → slow).
+fn prism_rotation_cap(c: &CapInfo) -> bool {
+    let txt = format!("{} {} {}", c.what, c.values, c.comment).to_lowercase();
+    c.typ == "PrismRotation" || (c.typ == "Prism" && (txt.contains("rot") || txt.contains("cw") || txt.contains("speed")))
+}
+fn speed_value(c: &CapInfo, rot: f32) -> u8 {
+    let v = c.values.to_lowercase();
+    let k = rot.clamp(0.0, 1.0);
+    // "fast → slow": the fast end comes first
+    let k = match (v.find("fast"), v.find("slow")) {
+        (Some(f), Some(s)) if f < s => 1.0 - k,
+        _ => k,
+    };
+    (c.start as f32 + (c.end as f32 - c.start as f32) * k).round() as u8
+}
+
 impl FixtureDef {
+    pub fn has_prism(&self) -> bool {
+        self.has(ChannelKind::Prism)
+    }
+    /// The channel that turns the prism when it is not the prism channel itself.
+    fn prism_rotation_channel(&self) -> Option<usize> {
+        self.channels.iter().position(|c| {
+            let n = c.name.to_lowercase();
+            c.kind != ChannelKind::Prism && (c.caps.iter().any(|k| k.typ == "PrismRotation") || (n.contains("prism") && n.contains("rot")))
+        })
+    }
+    /// The prism of this model can turn (from a scene: `GroupLook::prism_rotate`).
+    pub fn prism_rotates(&self) -> bool {
+        self.prism_rotation_channel().is_some() || self.channels.iter().any(|c| c.kind == ChannelKind::Prism && c.caps.iter().any(prism_rotation_cap))
+    }
+    /// What a scene's prism (in or out, and how fast it turns: 0 = still, 1 = fastest) gives
+    /// to the channels of this model: (channel index, value). Empty without a prism.
+    pub fn prism_dmx(&self, on: bool, rot: f32) -> Vec<(usize, u8)> {
+        let mut out = vec![];
+        if !self.has_prism() {
+            return out;
+        }
+        let turn = on && rot > 0.0;
+        let rot_ch = self.prism_rotation_channel();
+        let mut turned = false;
+        for (i, c) in self.channels.iter().enumerate().filter(|(_, c)| c.kind == ChannelKind::Prism) {
+            let v = if c.caps.is_empty() {
+                // no data sheet: the usual "low = out, from the middle = in"
+                if on {
+                    128
+                } else {
+                    c.default
+                }
+            } else {
+                let off = c.caps.iter().find(|k| k.typ == "NoFunction").map(|k| k.start).unwrap_or(c.default);
+                let still = c.caps.iter().find(|k| k.typ == "Prism" && !prism_rotation_cap(k));
+                let rot_cap = c.caps.iter().find(|k| prism_rotation_cap(k));
+                match (on, turn, rot_cap, still) {
+                    (false, ..) => off,
+                    (true, true, Some(r), _) => {
+                        turned = true;
+                        speed_value(r, rot)
+                    }
+                    (true, _, _, Some(st)) => ((st.start as u16 + st.end as u16) / 2) as u8,
+                    (true, _, Some(r), None) => speed_value(r, 0.0),
+                    (true, ..) => 128,
+                }
+            };
+            out.push((i, v));
+        }
+        if let Some(i) = rot_ch {
+            let c = &self.channels[i];
+            let rot_caps: Vec<&CapInfo> = c.caps.iter().filter(|k| k.typ == "PrismRotation" && !k.values.is_empty()).collect();
+            let stop = c.caps.iter().find(|k| k.typ == "NoFunction" || format!("{} {}", k.what, k.values).to_lowercase().contains("stop")).map(|k| k.start).unwrap_or(c.default);
+            let v = match (turn && !turned, rot_caps.first()) {
+                (true, Some(r)) => speed_value(r, rot),
+                (true, None) if c.caps.is_empty() => (10.0 + 245.0 * rot.clamp(0.0, 1.0)) as u8,
+                _ => stop,
+            };
+            out.push((i, v));
+        }
+        out
+    }
+    /// The prism a DMX value of a prism channel gives: (in the beam, rotation speed 0..1).
+    pub fn prism_at(&self, ch: usize, v: u8) -> (bool, f32) {
+        let Some(c) = self.channels.get(ch) else { return (false, 0.0) };
+        let Some(cap) = c.caps.iter().find(|k| k.start <= v && v <= k.end) else { return (v >= 128, 0.0) };
+        if cap.typ == "NoFunction" {
+            return (false, 0.0);
+        }
+        if !prism_rotation_cap(cap) {
+            return (true, 0.0);
+        }
+        let k = if cap.end > cap.start { (v - cap.start) as f32 / (cap.end - cap.start) as f32 } else { 0.0 };
+        let fast_first = matches!((cap.values.to_lowercase().find("fast"), cap.values.to_lowercase().find("slow")), (Some(f), Some(s)) if f < s);
+        (true, if fast_first { 1.0 - k } else { k }.max(0.01))
+    }
     /// A model saved by an older version: its wheel capabilities do not say which wheel and
     /// slot they select, so gobos cannot be recognised. Reading the model again fixes it.
     pub fn needs_slot_data(&self) -> bool {
