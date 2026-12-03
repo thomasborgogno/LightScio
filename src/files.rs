@@ -319,7 +319,7 @@ pub fn demo_project() -> (Project, Option<Arc<analysis::AudioBuf>>, Vec<Vec<f32>
         if let Some(a) = out.analysis {
             apply_analysis(&mut song, a);
         }
-        let (c, h) = autoshow::generate(&song, &autoshow::Layout::of(&p));
+        let (c, h) = autoshow::generate(&song, &autoshow::Layout::of(&p, &crate::catalog::builtin()));
         song.cues = c;
         song.hits = h;
     }

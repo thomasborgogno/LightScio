@@ -169,6 +169,8 @@ pub struct App {
     pub show_cue_faders: bool,
     /// A continuous edit (drag, typing) in an inspector is in progress: it is one undo step.
     pub edit_open: bool,
+    /// The models of the project were checked against the library (once per project).
+    pub models_checked: bool,
     /// File ▸ New / Open / Demo waiting for the answer about unsaved changes.
     pub confirm_action: Option<FileAction>,
     /// Song (index) waiting for the delete confirmation.
@@ -354,6 +356,7 @@ impl App {
             manual: Default::default(),
             show_cue_faders: false,
             edit_open: false,
+            models_checked: false,
             confirm_action: None,
             confirm_delete_song: None,
             show_positions: false,
@@ -665,6 +668,7 @@ impl App {
 
     /// Another project replaces the current one: nothing of the old one may survive.
     pub fn reset_session(&mut self) {
+        self.models_checked = false;
         self.stop();
         self.invalidate_jobs();
         self.manual = Default::default();
@@ -910,6 +914,10 @@ impl eframe::App for App {
         self.frame += 1;
         let manual_before = self.manual.clone();
         self.handle_close(ctx);
+        if !self.models_checked && self.screenshot.is_none() {
+            self.models_checked = true;
+            self.upgrade_models();
+        }
         self.ui_confirm_action(ctx);
         self.poll_jobs();
         self.poll_ofl();

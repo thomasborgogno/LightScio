@@ -198,6 +198,19 @@ fn extract(zip_path: &Path, root: &Path) -> Result<usize, String> {
     Ok(n)
 }
 
+/// The library file a model id comes from: "ofl:<manufacturer>/<fixture>|<mode>" (downloaded
+/// library) or "local:…" (local library). None for models made by hand.
+pub fn path_of_id(id: &str) -> Option<PathBuf> {
+    let (base, rest) = if let Some(r) = id.strip_prefix("ofl:") {
+        (fixtures_dir(&lib_dir()?), r)
+    } else {
+        let r = id.strip_prefix("local:")?;
+        (local_dir()?, r)
+    };
+    let (man, fix) = rest.split('|').next()?.split_once('/')?;
+    (plain_name(man) && plain_name(fix)).then(|| base.join(man).join(format!("{fix}.json")))
+}
+
 /// Folder of the gobo images of the installed library.
 pub fn gobos_dir(lib: &Path) -> PathBuf {
     lib.join("resources").join("gobos")

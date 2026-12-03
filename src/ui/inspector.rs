@@ -43,6 +43,10 @@ struct GroupRow {
     moving: bool,
     /// Saved positions that cover some of its heads: (id, name).
     positions: Vec<(u32, String)>,
+    /// Gobo choices of the first of its moving heads that has a gobo wheel (see `gobo_choices`).
+    gobos: Vec<String>,
+    /// Colours of the wheel of its spots (when their colour comes from a wheel): the only ones they can show.
+    wheel: Vec<[u8; 3]>,
 }
 
 fn rate_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut f32, opts: &[(f32, &'static str)]) {
@@ -138,7 +142,7 @@ impl App {
         }
         if regen {
             self.push_undo();
-            let layout = autoshow::Layout::of(&self.project);
+            let layout = autoshow::Layout::of(&self.project, &self.catalog);
             if let Some(s) = self.cur_song_mut() {
                 let (a, b) = (s.sections[i].start, s.sections[i].end);
                 let (cues, hits) = autoshow::generate(s, &layout);
@@ -223,7 +227,9 @@ impl App {
                     .filter(|p| members.iter().any(|f| p.aim(f.id).is_some()))
                     .map(|p| (p.id, p.name.clone()))
                     .collect();
-                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions }
+                let gobos = members.iter().find_map(|f| Some(self.project.def(&self.catalog, &f.def_id)?.gobo_choices()).filter(|c| !c.is_empty())).unwrap_or_default().into_iter().map(|c| c.name).collect();
+                let wheel = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb()).map(|d| d.color_wheel.iter().map(|s| s.color).collect::<Vec<_>>()).unwrap_or_default();
+                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel }
             })
             .collect();
         let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
@@ -300,7 +306,7 @@ impl App {
                 }
             });
             ui.separator();
-            for GroupRow { id: gid, name: gname, count, moving, positions } in &groups {
+            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel } in &groups {
                 if *count == 0 && !show_all {
                     continue;
                 }
@@ -317,37 +323,61 @@ impl App {
                         ui.label(ts("Intensità"));
                         ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0));
                     });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(ts("Colori"));
-                        let mut remove = None;
-                        let n = look.colors.len();
-                        for (k, c) in look.colors.iter_mut().enumerate() {
-                            ui.color_edit_button_srgb(c);
-                            if n > 1 && ui.small_button("×").clicked() {
-                                remove = Some(k);
+                    if wheel.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(ts("Colori"));
+                            let mut remove = None;
+                            let n = look.colors.len();
+                            for (k, c) in look.colors.iter_mut().enumerate() {
+                                ui.color_edit_button_srgb(c);
+                                if n > 1 && ui.small_button("×").clicked() {
+                                    remove = Some(k);
+                                }
                             }
+                            if let Some(k) = remove {
+                                look.colors.remove(k);
+                            }
+                            if look.colors.len() < 6 && ui.small_button("+").clicked() {
+                                let last = *look.colors.last().unwrap_or(&[255, 255, 255]);
+                                look.colors.push(last);
+                            }
+                        });
+                    }
+                    // the colours to pick from: the swatches, or the wheel of the group's spots
+                    let palette: &[[u8; 3]] = if wheel.is_empty() { &SWATCHES } else { wheel };
+                    ui.horizontal_wrapped(|ui| {
+                        if !wheel.is_empty() {
+                            ui.label(ts("Colori della ruota"));
                         }
-                        if let Some(k) = remove {
-                            look.colors.remove(k);
-                        }
-                        if look.colors.len() < 6 && ui.small_button("+").clicked() {
-                            let last = *look.colors.last().unwrap_or(&[255, 255, 255]);
-                            look.colors.push(last);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        for sw in SWATCHES {
+                        for sw in palette.iter().copied() {
                             let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
                             ui.painter().rect_filled(r, 3.0, c32(sw));
+                            if look.colors.contains(&sw) && !wheel.is_empty() {
+                                ui.painter().rect_stroke(r.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Outside);
+                            }
                             if resp.on_hover_text(ts("Clic: usa questo colore · Maiusc+clic: aggiungi")).clicked() {
                                 if ui.input(|i| i.modifiers.shift) {
-                                    look.colors.push(sw);
+                                    if !look.colors.contains(&sw) {
+                                        look.colors.push(sw);
+                                    }
                                 } else {
                                     look.colors = vec![sw];
                                 }
                             }
                         }
                     });
+                    if look.colors.len() > 1 {
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Distribuzione colori"));
+                            egui::ComboBox::from_id_salt(("cspread", *g)).selected_text(look.color_spread.label()).width(150.0).show_ui(ui, |ui| {
+                                for s in ColorSpread::ALL {
+                                    ui.selectable_value(&mut look.color_spread, s, s.label());
+                                }
+                            })
+                            .response
+                            .on_hover_text(ts("Come i colori vanno ai fari del gruppo, da sinistra a destra: tutti il primo colore, uno dopo l'altro, o simmetrici (esterni col primo colore, interni col secondo)"));
+                        });
+                    }
                     ui.horizontal(|ui| {
                         ui.label(ts("Effetto"));
                         egui::ComboBox::from_id_salt(("eff", *g)).selected_text(look.effect.label()).width(150.0).show_ui(ui, |ui| {
@@ -363,6 +393,26 @@ impl App {
                         });
                     }
                     if *moving || show_all {
+                        if !gobos.is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.label(ts("Gobo"));
+                                let cur = match look.gobo {
+                                    Some(k) => gobos[k as usize % gobos.len()].clone(),
+                                    None => ts("— non gestito —").to_string(),
+                                };
+                                egui::ComboBox::from_id_salt(("gobo", *g)).selected_text(cur).width(150.0).show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut look.gobo, None, ts("— non gestito —"));
+                                    for (n, name) in gobos.iter().enumerate() {
+                                        let sel = look.gobo.map(|k| k as usize % gobos.len() == n).unwrap_or(false);
+                                        if ui.selectable_label(sel, name).clicked() {
+                                            look.gobo = Some(n as u32);
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(ts("Gobo fisso della ruota dei fari del gruppo (o fascio aperto). I generatori ne scelgono uno a caso per ogni scena. «Non gestito»: il canale resta al valore di riposo."));
+                            });
+                        }
                         ui.horizontal(|ui| {
                             ui.label(ts("Posizione"));
                             let free = ts("— libera —");

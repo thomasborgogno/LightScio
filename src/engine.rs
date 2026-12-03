@@ -18,6 +18,8 @@ pub struct FxState {
     pub gobo: Option<(u8, u8)>,
     /// The gobo shakes (the "gobo bounce" ranges of the channel).
     pub gobo_shake: bool,
+    /// DMX channel (index in the model) and value a scene gave to the gobo wheel.
+    pub gobo_dmx: Option<(u16, u8)>,
 }
 
 impl FxState {
@@ -31,6 +33,7 @@ impl FxState {
             strobe: if k < 0.5 { a.strobe } else { b.strobe },
             gobo: if k < 0.5 { a.gobo } else { b.gobo },
             gobo_shake: if k < 0.5 { a.gobo_shake } else { b.gobo_shake },
+            gobo_dmx: if k < 0.5 { a.gobo_dmx } else { b.gobo_dmx },
         }
     }
 }
@@ -71,9 +74,14 @@ pub fn group_positions(p: &Project) -> Vec<(usize, usize)> {
 }
 
 fn nearest_wheel(def: &FixtureDef, rgb: [f32; 3]) -> Option<&ColorSlot> {
+    nearest_slot(&def.color_wheel, rgb)
+}
+
+/// The slot of a colour wheel whose colour is nearest to `rgb` (hue first, not brightness).
+fn nearest_slot(wheel: &[ColorSlot], rgb: [f32; 3]) -> Option<&ColorSlot> {
     let m = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
     let n = [rgb[0] / m, rgb[1] / m, rgb[2] / m];
-    def.color_wheel.iter().min_by(|a, b| {
+    wheel.iter().min_by(|a, b| {
         let d = |s: &ColorSlot| {
             let c = c8(s.color);
             let cm = c[0].max(c[1]).max(c[2]).max(1e-3);
@@ -81,6 +89,11 @@ fn nearest_wheel(def: &FixtureDef, rgb: [f32; 3]) -> Option<&ColorSlot> {
         };
         d(a).total_cmp(&d(b))
     })
+}
+
+/// The colour of the wheel nearest to `rgb`: the colours a spot can really show.
+pub fn snap_to_wheel(wheel: &[ColorSlot], rgb: [u8; 3]) -> [u8; 3] {
+    nearest_slot(wheel, c8(rgb)).map(|s| s.color).unwrap_or(rgb)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -98,10 +111,9 @@ fn look_state(
     let nf = n.max(1) as f64;
     let rate = look.rate.max(0.125) as f64;
     let ncol = look.colors.len().max(1);
-    let col_idx = match look.effect {
-        Effect::ColorChase => (k + (beat / rate).floor().max(0.0) as usize) % ncol,
-        _ => k % ncol,
-    };
+    // which colour of the look this light takes: spread over the group, plus the chase
+    let chase = if look.effect == Effect::ColorChase { (beat / rate).floor().max(0.0) as usize } else { 0 };
+    let col_idx = (look.color_spread.slot(k, n) + chase) % ncol;
     let rgb = look.colors.get(col_idx).map(|c| c8(*c)).unwrap_or([1.0, 1.0, 1.0]);
     let spb = ana.map(|a| a.spb()).unwrap_or(0.5);
     let pulse_env = |dt: f64| (0.2 + 0.8 * (-dt / (0.35 * spb).max(0.05)).exp()) as f32;
@@ -146,6 +158,14 @@ fn look_state(
         }
     };
     let mut st = FxState { rgb, dim: look.intensity * m, pan: inst.aim_pan, tilt: inst.aim_tilt, strobe: look.strobe, ..Default::default() };
+    // the gobo the scene asks for: a still one, or the open beam
+    if let (Some(pick), Some(d)) = (look.gobo, def) {
+        let choices = d.gobo_choices();
+        if let Some(c) = choices.get(pick as usize % choices.len().max(1)) {
+            st.gobo = c.slot;
+            st.gobo_dmx = Some((c.channel as u16, c.value));
+        }
+    }
     let moving = def.map(|d| d.kind.is_moving()).unwrap_or(false);
     if moving {
         let s = look.move_size;
@@ -326,6 +346,9 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
     }
     // hits: blackouts first, then flashes. `hit` marks the lights a hit is changing.
     let kinds: Vec<GroupKind> = p.fixtures.iter().map(|f| p.group_kind(f.group)).collect();
+    // lights whose colour comes from a colour wheel (spots): a flash would run the wheel through
+    // its colours, so flashes, blinders and strobe bursts leave them alone (a blackout still dims them)
+    let wheel: Vec<bool> = p.fixtures.iter().map(|f| p.def(inp.catalog, &f.def_id).map(|d| d.has(ChannelKind::ColorWheel) && !d.has_rgb()).unwrap_or(false)).collect();
     let mut hit = vec![false; out.len()];
     let start = song.hits.partition_point(|h| h.time < t - MAX_HIT_SPAN);
     for h in &song.hits[start..] {
@@ -355,23 +378,25 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
             HitKind::Blinder => {
                 let has_blinders = kinds.contains(&GroupKind::Blinders);
                 for (i, k) in kinds.iter().enumerate() {
-                    if *k == GroupKind::Blinders || (!has_blinders && *k == GroupKind::BackWash) {
+                    if !wheel[i] && (*k == GroupKind::Blinders || (!has_blinders && *k == GroupKind::BackWash)) {
                         overlay(&mut out[i], [1.0, 0.82, 0.55], env);
                         hit[i] = true;
                     }
                 }
             }
             HitKind::Flash => {
-                for s in out.iter_mut() {
-                    overlay(s, [1.0, 1.0, 1.0], env);
+                for (i, s) in out.iter_mut().enumerate() {
+                    if !wheel[i] {
+                        overlay(s, [1.0, 1.0, 1.0], env);
+                        hit[i] = true;
+                    }
                 }
-                hit.iter_mut().for_each(|x| *x = true);
             }
             HitKind::Strobe => {
                 if dt < h.duration {
                     let has = kinds.contains(&GroupKind::Strobes);
                     for (i, k) in kinds.iter().enumerate() {
-                        if *k == GroupKind::Strobes || (!has && matches!(k, GroupKind::BackWash | GroupKind::FrontWash)) {
+                        if !wheel[i] && (*k == GroupKind::Strobes || (!has && matches!(k, GroupKind::BackWash | GroupKind::FrontWash))) {
                             out[i].dim = 1.0;
                             out[i].strobe = 1.0;
                             out[i].rgb = [1.0, 1.0, 1.0];
@@ -506,6 +531,10 @@ pub fn write_dmx(def: &FixtureDef, inst: &FixtureInstance, st: &FxState, uni: &m
                 }
             }
             ChannelKind::ColorWheel => nearest_wheel(def, st.rgb).map(|s| s.value).unwrap_or(c.default),
+            ChannelKind::Gobo => match st.gobo_dmx {
+                Some((ch, v)) if ch as usize == i => v,
+                _ => c.default,
+            },
             _ => c.default,
         };
         uni[a - 1] = v;
@@ -865,5 +894,86 @@ mod tests {
         m.values.insert((1, pattern), 3);
         apply_manual_states(&p, &[], &m, &mut states);
         assert_eq!(states[0].gobo, None);
+    }
+
+    fn look_with(f: impl FnOnce(&mut GroupLook)) -> GroupLook {
+        let mut l = GroupLook { intensity: 1.0, ..GroupLook::default() };
+        f(&mut l);
+        l
+    }
+
+    fn one_light_song(looks: Vec<(usize, GroupLook)>, hits: Vec<Hit>) -> Song {
+        let mut s = Song::new("t", 0);
+        let mut c = Cue::blank(0.0, "a");
+        c.fade = 0.0;
+        for (g, l) in looks {
+            c.looks[g] = l;
+        }
+        s.cues.push(c);
+        s.hits = hits;
+        s
+    }
+
+    #[test]
+    fn colours_go_to_the_lights_all_the_same_alternated_or_outer_inner() {
+        let cols = [[255, 0, 0], [255, 255, 255], [0, 0, 255]];
+        let pick = |s: ColorSpread, n: usize| (0..n).map(|k| s.slot(k, n) % cols.len()).collect::<Vec<_>>();
+        assert_eq!(pick(ColorSpread::Same, 4), vec![0, 0, 0, 0]);
+        assert_eq!(pick(ColorSpread::Alternate, 4), vec![0, 1, 2, 0]);
+        // symmetric: never one colour on the left half and another on the right half
+        assert_eq!(pick(ColorSpread::Mirror, 4), vec![0, 1, 1, 0]);
+        assert_eq!(pick(ColorSpread::Mirror, 2), vec![0, 0]);
+        assert_eq!(pick(ColorSpread::Mirror, 5), vec![0, 1, 2, 1, 0]);
+        // two spots of a group with two colours: same colour with `Same`
+        let (mut p, cat) = rig();
+        p.fixtures[0].x = -2.0;
+        p.fixtures[1].x = 2.0;
+        let s = one_light_song(vec![(0, look_with(|l| (l.colors, l.color_spread) = (vec![[255, 0, 0], [255, 255, 255]], ColorSpread::Same)))], vec![]);
+        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
+        assert_eq!(st[0].rgb, st[1].rgb);
+    }
+
+    #[test]
+    fn flashes_leave_colour_wheel_spots_alone() {
+        let (mut p, cat) = rig();
+        // light 2 becomes a spot whose colour comes from a wheel
+        p.custom_defs.push(FixtureDef { id: "wheel-spot".into(), ..gobo_spot() });
+        p.fixtures[1].def_id = "wheel-spot".into();
+        let look = look_with(|l| l.colors = vec![[255, 0, 0]]);
+        for kind in [HitKind::Flash, HitKind::Blinder, HitKind::Strobe] {
+            let s = one_light_song(vec![(0, look.clone())], vec![Hit { time: 0.5, kind, duration: 1.0 }]);
+            let quiet = render(&RenderInput { project: &p, catalog: &cat, song: Some(&one_light_song(vec![(0, look.clone())], vec![])), t: 1.0, blackout: false, identify: None, master: 1.0 });
+            let hit = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
+            assert_eq!(hit[1], quiet[1], "{kind:?}: the wheel spot is untouched");
+        }
+        // a flash does change the PAR
+        let s = one_light_song(vec![(0, look.clone())], vec![Hit { time: 0.5, kind: HitKind::Flash, duration: 1.0 }]);
+        let hit = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
+        assert!(hit[0].rgb != [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_scene_picks_a_still_gobo_or_the_open_beam() {
+        let d = gobo_spot();
+        let choices = d.gobo_choices();
+        // open first, then the still gobos: no shake and no scrolling range
+        assert_eq!(choices.iter().map(|c| c.slot).collect::<Vec<_>>(), vec![None, Some((0, 1)), Some((0, 2))]);
+        let pattern = choices[0].channel;
+        let (mut p, cat) = rig();
+        p.custom_defs.push(FixtureDef { id: "gobo-spot".into(), ..d.clone() });
+        p.fixtures[0].def_id = "gobo-spot".into();
+        p.fixtures[1].address = 40; // not on top of the spot
+        for (pick, slot) in [(0u32, None), (1, Some((0, 1))), (2, Some((0, 2))), (4, Some((0, 1))), (3, None)] {
+            let s = one_light_song(vec![(0, look_with(|l| l.gobo = Some(pick)))], vec![]);
+            let f = render_frame(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
+            assert_eq!(f.states[0].gobo, slot, "pick {pick}");
+            let u = frame_universe(&p, &cat, &f);
+            let want = choices[pick as usize % choices.len()].value;
+            assert_eq!(u[pattern], want, "DMX value of pick {pick}");
+        }
+        // not asked: the channel stays at rest
+        let s = one_light_song(vec![(0, look_with(|_| {}))], vec![]);
+        let f = render_frame(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
+        assert_eq!(f.states[0].gobo, None);
     }
 }

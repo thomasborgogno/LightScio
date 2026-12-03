@@ -202,7 +202,7 @@ impl App {
             return;
         }
         self.push_undo();
-        let layout = autoshow::Layout::of(&self.project);
+        let layout = autoshow::Layout::of(&self.project, &self.catalog);
         if let Some(s) = self.cur_song_mut() {
             let (c, h) = autoshow::generate(s, &layout);
             s.cues = c;

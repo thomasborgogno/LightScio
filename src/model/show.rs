@@ -84,11 +84,44 @@ impl Movement {
     }
 }
 
+/// How the colours of a group's look are spread over its lights (left to right).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash, Default)]
+pub enum ColorSpread {
+    /// One after the other: 1st, 2nd, 3rd, 1st…
+    #[default]
+    Alternate,
+    /// Every light has the first colour.
+    Same,
+    /// Symmetric: the outer lights have the first colour, the next ones the second…
+    Mirror,
+}
+
+impl ColorSpread {
+    pub const ALL: [ColorSpread; 3] = [ColorSpread::Same, ColorSpread::Alternate, ColorSpread::Mirror];
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorSpread::Same => ts("Tutti uguali"),
+            ColorSpread::Alternate => ts("Alternati"),
+            ColorSpread::Mirror => ts("Esterni / interni"),
+        }
+    }
+    /// Which colour the light `k` of `n` takes (before the colour chase offset).
+    pub fn slot(self, k: usize, n: usize) -> usize {
+        match self {
+            ColorSpread::Same => 0,
+            ColorSpread::Alternate => k,
+            ColorSpread::Mirror => k.min(n.saturating_sub(1 + k)),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct GroupLook {
     pub intensity: f32,
     pub colors: Vec<[u8; 3]>,
+    /// How the colours go to the lights of the group.
+    pub color_spread: ColorSpread,
     pub effect: Effect,
     /// Beats per effect cycle.
     pub rate: f32,
@@ -108,6 +141,11 @@ pub struct GroupLook {
     /// movement happens around it. Chosen by the user, never by the generators.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<u32>,
+    /// Gobo of the moving heads' wheel: the n-th choice of the model (0 = open when the
+    /// model has an open slot, see `FixtureDef::gobo_options`), counted modulo the number
+    /// of choices so any number works for any model. None = the channel stays at rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gobo: Option<u32>,
 }
 
 impl Default for GroupLook {
@@ -115,6 +153,7 @@ impl Default for GroupLook {
         GroupLook {
             intensity: 0.0,
             colors: vec![[255, 255, 255]],
+            color_spread: ColorSpread::Alternate,
             effect: Effect::Static,
             rate: 1.0,
             movement: Movement::Still,
@@ -125,6 +164,7 @@ impl Default for GroupLook {
             strobe: 0.0,
             mirror: false,
             position: None,
+            gobo: None,
         }
     }
 }

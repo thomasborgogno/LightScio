@@ -523,3 +523,22 @@ impl App {
     }
 
 }
+
+impl App {
+    /// Models saved in a project by an older version lack what the preview and the
+    /// generators need (e.g. the slots of the gobo wheel): read them again from the
+    /// library they came from. The channels set by hand follow (see `install_def`).
+    pub fn upgrade_models(&mut self) {
+        let old: Vec<String> = self.project.custom_defs.iter().filter(|d| d.needs_slot_data()).map(|d| d.id.clone()).collect();
+        let mut names = vec![];
+        for id in old {
+            let Some(path) = crate::ofl::path_of_id(&id) else { continue };
+            let Some(new) = crate::ofl::load(&path).ok().and_then(|v| v.into_iter().find(|d| d.id == id)) else { continue };
+            self.install_def(&new, &[]);
+            names.push(new.name);
+        }
+        if !names.is_empty() {
+            self.status = t(&format!("Modelli aggiornati dalla libreria: {}", names.join(", ")));
+        }
+    }
+}

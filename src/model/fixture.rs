@@ -360,3 +360,49 @@ pub fn channel_map(old: &FixtureDef, new: &FixtureDef) -> Vec<Option<usize>> {
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
+
+/// One still thing a gobo channel can show: the open beam or one gobo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GoboChoice {
+    /// Channel of the model and the DMX value that selects it.
+    pub channel: usize,
+    pub value: u8,
+    /// (wheel, slot) of a gobo, zero-based; None = open beam.
+    pub slot: Option<(u8, u8)>,
+    pub name: String,
+}
+
+impl FixtureDef {
+    /// The gobos a scene can pick for this model, taken from the capabilities of its
+    /// gobo channels: first the open beam (when the wheel has an open slot), then each
+    /// gobo. Only still slots count: no shake, rotation or scrolling ranges.
+    pub fn gobo_choices(&self) -> Vec<GoboChoice> {
+        let mut open: Option<GoboChoice> = None;
+        let mut gobos: Vec<GoboChoice> = vec![];
+        for (ch, c) in self.channels.iter().enumerate().filter(|(_, c)| c.kind == ChannelKind::Gobo) {
+            for cap in c.caps.iter().filter(|k| k.typ == "WheelSlot" && k.slot >= 1.0 && k.slot.fract() == 0.0 && (k.slot_end == 0.0 || k.slot_end == k.slot)) {
+                let Some(w) = self.wheels.iter().position(|w| w.name == cap.wheel) else { continue };
+                let idx = cap.slot as usize - 1;
+                let Some(slot) = self.wheels[w].slots.get(idx) else { continue };
+                let value = ((cap.start as u16 + cap.end as u16) / 2) as u8;
+                match slot.typ.as_str() {
+                    "Open" if open.is_none() => open = Some(GoboChoice { channel: ch, value, slot: None, name: ts("Aperto").to_string() }),
+                    "Gobo" if !gobos.iter().any(|g| g.slot == Some((w as u8, idx as u8))) => {
+                        let name = if !slot.name.is_empty() { slot.name.clone() } else { slot.resource.rsplit('/').next().unwrap_or("gobo").to_string() };
+                        gobos.push(GoboChoice { channel: ch, value, slot: Some((w as u8, idx as u8)), name });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        open.into_iter().chain(gobos).collect()
+    }
+}
+
+impl FixtureDef {
+    /// A model saved by an older version: its wheel capabilities do not say which wheel and
+    /// slot they select, so gobos cannot be recognised. Reading the model again fixes it.
+    pub fn needs_slot_data(&self) -> bool {
+        self.channels.iter().any(|c| c.caps.iter().any(|k| k.typ.starts_with("Wheel") && k.wheel.is_empty()))
+    }
+}

@@ -883,3 +883,16 @@ il controllo si è interrotto in modo imprevisto ||| the check stopped unexpecte
 il download si è interrotto in modo imprevisto ||| the download stopped unexpectedly
 il processo si è interrotto in modo imprevisto ||| the process stopped unexpectedly
 Cantante ||| Singer
+
+# ---------------- colour spread and scene gobos
+Tutti uguali ||| All alike
+Alternati ||| Alternated
+Esterni / interni ||| Outer / inner
+Distribuzione colori ||| Colour layout
+Come i colori vanno ai fari del gruppo, da sinistra a destra: tutti il primo colore, uno dopo l'altro, o simmetrici (esterni col primo colore, interni col secondo) ||| How the colours go to the lights of the group, left to right: all the first colour, one after the other, or symmetric (outer lights the first colour, inner ones the second)
+Aperto ||| Open
+— non gestito — ||| — not handled —
+Gobo ||| Gobo
+Gobo fisso della ruota dei fari del gruppo (o fascio aperto). I generatori ne scelgono uno a caso per ogni scena. «Non gestito»: il canale resta al valore di riposo. ||| A still gobo of the wheel of the group's lights (or the open beam). The generators pick one at random for every scene. "Not handled": the channel stays at its rest value.
+Colori della ruota ||| Wheel colours
+Modelli aggiornati dalla libreria: {} ||| Models updated from the library: {0}

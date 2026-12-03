@@ -148,7 +148,7 @@ impl App {
         let prompt = autoshow::claude_prompt(s, &self.project, &self.catalog);
         let cmd = self.project.settings.claude_command.clone();
         let song_copy = s.clone();
-        let layout = autoshow::Layout::of(&self.project);
+        let layout = autoshow::Layout::of(&self.project, &self.catalog);
         let progress: ProgressHandle = Arc::new(Mutex::new(Progress {
             frac: 0.0,
             msg: ts("Claude Code sta progettando lo show…").into(),
@@ -216,7 +216,7 @@ impl App {
                                 if let Some(s) = self.project.songs.get_mut(song) {
                                     apply_analysis(s, a);
                                 }
-                                let layout = autoshow::Layout::of(&self.project);
+                                let layout = autoshow::Layout::of(&self.project, &self.catalog);
                                 if auto_show {
                                     if let Some(s) = self.project.songs.get_mut(song) {
                                         let (c, h) = autoshow::generate(s, &layout);

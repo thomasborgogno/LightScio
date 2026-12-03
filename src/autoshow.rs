@@ -17,6 +17,14 @@ const PALETTES: &[(&str, [[u8; 3]; 3])] = &[
 
 const WARM_WHITE: [u8; 3] = [255, 214, 170];
 
+/// A reproducible pseudo random number: the same song gives the same show.
+fn rnd(a: u64, b: u64) -> u64 {
+    let mut x = a.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.wrapping_add(0x7F4A_7C15).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 29)
+}
+
 fn seed(s: &str) -> usize {
     s.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize))
 }
@@ -166,10 +174,14 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
 pub struct Layout {
     pub slots: usize,
     groups: Vec<(u32, GroupKind, usize)>,
+    /// Colour wheel of the lights of a group whose colour comes from a wheel (spots): the
+    /// only colours they can show.
+    wheels: std::collections::HashMap<u32, Vec<ColorSlot>>,
 }
 
 impl Layout {
-    pub fn of(p: &Project) -> Layout {
+    pub fn of(p: &Project, catalog: &[FixtureDef]) -> Layout {
+        let mut wheels = std::collections::HashMap::new();
         let mut seen: std::collections::HashMap<GroupKind, usize> = Default::default();
         let mut groups = vec![];
         for g in &p.groups {
@@ -181,18 +193,62 @@ impl Layout {
                 0
             };
             groups.push((g.id, g.kind, var));
+            let wheel = p.fixtures.iter().filter(|f| f.group == g.id).filter_map(|f| p.def(catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb());
+            if let Some(d) = wheel {
+                wheels.insert(g.id, d.color_wheel.clone());
+            }
         }
-        Layout { slots: p.look_slots(), groups }
+        Layout { slots: p.look_slots(), groups, wheels }
     }
-    /// From one look per kind (`section_looks`) to one look per group.
-    pub fn looks(&self, by_kind: &[GroupLook]) -> Vec<GroupLook> {
+    /// From one look per kind (`section_looks`) to one look per group. `salt` makes the
+    /// random choices (gobos, how the colours go to the lights) differ from scene to scene.
+    pub fn looks(&self, by_kind: &[GroupLook], salt: u64) -> Vec<GroupLook> {
         let mut out = vec![GroupLook::default(); self.slots];
         for (id, kind, var) in &self.groups {
             if let (Some(slot), Some(l)) = (out.get_mut(*id as usize), by_kind.get(kind.idx())) {
                 *slot = vary(l, *var);
             }
         }
+        self.finish(&mut out, salt, true);
         out
+    }
+
+    /// What every generated scene gets, by the rules or by Claude:
+    /// - moving heads: all the lights of a group have the same colour (a gobo or a colour wheel
+    ///   must not differ between two spots), and a random still gobo, or none (open beam);
+    /// - with `spread` (rules): the colours of the other groups go to the lights all the same,
+    ///   alternated or outer / inner, never one half of the stage against the other.
+    pub fn finish(&self, looks: &mut [GroupLook], salt: u64, spread: bool) {
+        for (id, kind, _) in &self.groups {
+            let Some(l) = looks.get_mut(*id as usize) else { continue };
+            let r = rnd(salt, *id as u64);
+            // spots only have the colours of their wheel (a free colour would snap to the nearest anyway)
+            if let Some(w) = self.wheels.get(id) {
+                for c in l.colors.iter_mut() {
+                    *c = crate::engine::snap_to_wheel(w, *c);
+                }
+                l.colors.dedup();
+            }
+            match kind {
+                GroupKind::HeadsFront | GroupKind::HeadsBack => {
+                    l.color_spread = ColorSpread::Same;
+                    l.colors.truncate(1);
+                    if l.gobo.is_none() {
+                        l.gobo = Some((r >> 8) as u32);
+                    }
+                }
+                GroupKind::Blinders | GroupKind::Strobes => {}
+                _ if spread && l.colors.len() > 1 => {
+                    // half of the scenes: all the same
+                    (l.color_spread, l.colors) = match r % 4 {
+                        0 | 1 => (ColorSpread::Same, l.colors[..1].to_vec()),
+                        2 => (ColorSpread::Mirror, l.colors[..2].to_vec()),
+                        _ => (ColorSpread::Alternate, l.colors[..2].to_vec()),
+                    };
+                }
+                _ => {}
+            }
+        }
     }
     fn kind_of(&self, id: u32) -> Option<GroupKind> {
         self.groups.iter().find(|g| g.0 == id).map(|g| g.1)
@@ -232,6 +288,10 @@ fn vary(l: &GroupLook, var: usize) -> GroupLook {
 pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
     let Some(a) = song.analysis.as_ref() else { return (vec![], vec![]) };
     let pals = palettes(song);
+    // random choices (gobos, colour spread) differ at every generation and at every scene
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let base = seed(&song.name) as u64 ^ nonce;
+    let salt = |n: usize| rnd(base, n as u64 + 1);
     let dance = a.character.starts_with("Dance");
     let bar = a.bar_len();
     let mut cues = vec![];
@@ -246,7 +306,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         } else {
             0.05
         };
-        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance)), channels: vec![] };
+        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance), salt(cues.len())), channels: vec![] };
         c.fix(layout.slots);
         cues.push(c);
         // variation every 8 bars inside long sections
@@ -260,7 +320,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                     time: t,
                     name: format!("{} · var {}", s.label, var),
                     fade: 0.05,
-                    looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, var, dance)),
+                    looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, var, dance), salt(cues.len())),
                     channels: vec![],
                 };
                 c.fix(layout.slots);
@@ -297,7 +357,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                     looks[GroupKind::HeadsBack.idx()].move_rate = 2.0;
                 }
                 let name = if roll { crate::i18n::t(&format!("Rullata verso {}", n.label)) } else { crate::i18n::t(&format!("Salita verso {}", n.label)) };
-                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks), channels: vec![] };
+                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks, salt(cues.len())), channels: vec![] };
                 c.fix(layout.slots);
                 cues.push(c);
                 if build && n.intensity > 0.85 {
@@ -393,9 +453,10 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - "name": short {lang} name (e.g. {ex}).
 - "fade": seconds of crossfade into the cue (0.05 for punchy changes, 1-3 for calm ones).
 - GROUP keys: only the "key" of the groups listed in rig_groups ({gk}). "type" tells what a group is for; when several groups have the same type (e.g. wash and spot moving heads both at the back), give them different but matching looks (other colours of the palette, complementary movements).
-- LOOK = {{"intensity":0..1,"colors":[[r,g,b],...1-3 colors 0-255],"effect":E,"rate":beats per effect cycle (0.25-16),"movement":M,"move_size":0..1,"move_rate":beats per movement cycle (1-32),"tilt":degrees from vertical towards the audience (-30..80),"spread":0..1 phase spread between fixtures,"strobe":0..1 (0 = off),"mirror":true/false (moving heads on the left side do the movement mirrored, for symmetric looks)}}
+- LOOK = {{"intensity":0..1,"colors":[[r,g,b],...1-3 colors 0-255],"effect":E,"rate":beats per effect cycle (0.25-16),"movement":M,"move_size":0..1,"move_rate":beats per movement cycle (1-32),"tilt":degrees from vertical towards the audience (-30..80),"spread":0..1 phase spread between fixtures,"strobe":0..1 (0 = off),"mirror":true/false (moving heads on the left side do the movement mirrored, for symmetric looks),"color_spread":"Same"|"Alternate"|"Mirror" (how the colours go to the lights of the group from left to right: all the first colour; one after the other; symmetric with the first colour on the outer lights)}}
 - E is one of {eff}; M is one of {mov} (movement only matters for moving heads).
 - Blinders and Strobes should normally stay at intensity 0 in looks and fire through "hits".
+- Colours must look intentional: never a different colour on the left and on the right half of a group. Use "Same" (all lights alike), or "Alternate" / "Mirror" with at most 2 colours. All the moving heads of a group must always have the same colour ("Same"). Gobos of the moving heads are chosen automatically: do not mention them.
 - "hits" kinds: "Blinder" (audience blinders punch), "Strobe" (strobe burst for "duration" seconds), "Flash" (all fixtures white flash), "Blackout" (everything dark for "duration" — use for stops).
 - Put a Blackout on every stop, a Blinder on the hit right after a stop and on the strongest accents and chorus downbeats. Do not overuse strobe.
 - Match energy: calm sections = slow breath/circles, saturated deep colors, low intensity; big choruses = brighter colors, bigger and faster moving-head movements, white beams.
@@ -507,6 +568,13 @@ fn parse_look(v: &Value) -> GroupLook {
     if let Some(x) = f("strobe") {
         l.strobe = x.clamp(0.0, 1.0);
     }
+    if let Some(s) = v.get("color_spread").and_then(|x| x.as_str()) {
+        l.color_spread = match s.to_lowercase().as_str() {
+            "same" => ColorSpread::Same,
+            "mirror" => ColorSpread::Mirror,
+            _ => ColorSpread::Alternate,
+        };
+    }
     if let Some(m) = v.get("mirror").and_then(|x| x.as_bool()) {
         l.mirror = m;
     }
@@ -520,6 +588,7 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
         return Err("La risposta di Claude non contiene uno show".into());
     }
     let v: Value = serde_json::from_str(&text[a..=z]).map_err(|e| format!("Risposta di Claude non valida: {e}"))?;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
     let ana = song.analysis.as_ref();
     let dur = song.duration();
     let mut cues = vec![];
@@ -547,6 +616,7 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
                 }
             }
         }
+        layout.finish(&mut cue.looks, rnd(nonce, cues.len() as u64 + 1), false);
         cues.push(cue);
     }
     if cues.is_empty() {
@@ -588,14 +658,51 @@ mod tests {
         let back: Vec<u32> = p.fixtures.iter().filter(|f| f.group == GroupKind::HeadsBack.idx() as u32).map(|f| f.id).collect();
         let g = p.add_group("Spot dietro".into(), GroupKind::HeadsBack);
         p.fixtures.iter_mut().find(|f| f.id == back[1]).unwrap().group = g;
-        let layout = Layout::of(&p);
+        let layout = Layout::of(&p, &crate::catalog::builtin());
         let pals = Pals { cool: PALETTES[0].1, verse: PALETTES[1].1, chorus: PALETTES[2].1, other: PALETTES[3].1 };
-        let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.7, &pals, 0, false));
+        let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.7, &pals, 0, false), 1);
         assert_eq!(looks.len(), p.look_slots());
         let (a, b) = (&looks[GroupKind::HeadsBack.idx()], &looks[g as usize]);
         assert!(a.intensity > 0.0 && a.intensity == b.intensity);
-        assert_ne!(a.colors, b.colors);
+        // (spots keep one colour of their wheel, so only the movement is sure to differ)
         assert_ne!(a.movement, b.movement);
         assert_eq!(b.position, None);
+    }
+
+    #[test]
+    fn generated_scenes_have_coherent_colours_and_random_gobos() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let layout = Layout::of(&p, &crate::catalog::builtin());
+        let wheel = crate::catalog::builtin().into_iter().find(|d| d.id == "head-spot-11").unwrap().color_wheel;
+        assert!(!wheel.is_empty());
+        let pals = Pals { cool: PALETTES[0].1, verse: PALETTES[1].1, chorus: PALETTES[2].1, other: PALETTES[3].1 };
+        let mut gobos = std::collections::BTreeSet::new();
+        let mut spreads = std::collections::HashSet::new();
+        for salt in 0..40u64 {
+            for (kind, i, dance) in [(SectionKind::Chorus, 0.9, false), (SectionKind::Verse, 0.3, true), (SectionKind::Break, 0.2, false)] {
+                let looks = layout.looks(&section_looks(kind, i, &pals, salt as usize, dance), rnd(1, salt));
+                for g in &p.groups {
+                    let l = &looks[g.id as usize];
+                    match g.kind {
+                        // moving heads: all alike, and a gobo is always chosen
+                        GroupKind::HeadsFront | GroupKind::HeadsBack => {
+                            assert_eq!((l.color_spread, l.colors.len()), (ColorSpread::Same, 1));
+                            // the spots only have the colours of their wheel
+                            assert!(wheel.iter().any(|s| s.color == l.colors[0]), "{:?} is not on the wheel", l.colors[0]);
+                            gobos.insert(l.gobo.expect("a gobo for the scene") % 7);
+                        }
+                        GroupKind::Blinders | GroupKind::Strobes => {}
+                        // the others: never more than 2 colours unless all the lights are alike
+                        _ => {
+                            assert!(l.color_spread == ColorSpread::Same || l.colors.len() <= 2, "{:?}", l.colors);
+                            spreads.insert(l.color_spread);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(gobos.len() >= 5, "the gobos vary: {gobos:?}");
+        assert_eq!(spreads.len(), 3, "all the colour layouts are used: {spreads:?}");
     }
 }
