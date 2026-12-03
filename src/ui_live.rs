@@ -269,7 +269,7 @@ impl App {
             });
             let avail = ui.available_size();
             let t = self.now();
-            stage::draw_perspective(ui, vec2(avail.x, avail.y - 6.0), &self.project, &self.catalog, &self.states, None, t);
+            stage::draw_perspective(ui, vec2(avail.x, avail.y - 6.0), &self.project, &self.catalog, &self.states, None, t, None, &[]);
         });
     }
 }

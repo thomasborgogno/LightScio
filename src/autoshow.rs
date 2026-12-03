@@ -75,7 +75,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
         v.rotate_left((k + var) % 3);
         v
     };
-    let mut looks = vec![GroupLook::default(); Group::ALL.len()];
+    let mut looks = vec![GroupLook::default(); GroupKind::ALL.len()];
 
     // front wash: lights the band, mostly warm white
     let front_col = if matches!(kind, SectionKind::Chorus | SectionKind::Solo) && i > 0.6 {
@@ -85,7 +85,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     };
     // front wash lights the band: always steady
     let fw = look(0.3 + 0.5 * i, front_col, Effect::Static, 1.0);
-    looks[Group::FrontWash.idx()] = fw;
+    looks[GroupKind::FrontWash.idx()] = fw;
 
     // backlight PARs: the main color. Steady by default (a rock show must not
     // look like a disco); only dance songs follow the kick drum.
@@ -107,7 +107,7 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     if kind == SectionKind::Break {
         bw.intensity = 0.3;
     }
-    looks[Group::BackWash.idx()] = bw;
+    looks[GroupKind::BackWash.idx()] = bw;
 
     // moving heads
     let (mv, size, mrate, tilt) = if kind == SectionKind::Break {
@@ -141,12 +141,12 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     if kind == SectionKind::Chorus && i > 0.7 {
         hb.colors = vec![[255, 255, 255], pal[0]];
     }
-    looks[Group::HeadsFront.idx()] = hf;
-    looks[Group::HeadsBack.idx()] = hb;
+    looks[GroupKind::HeadsFront.idx()] = hf;
+    looks[GroupKind::HeadsBack.idx()] = hb;
 
     // blinders & strobes are used through hits
-    looks[Group::Blinders.idx()] = look(0.0, vec![[255, 210, 140]], Effect::Static, 1.0);
-    looks[Group::Strobes.idx()] = look(0.0, vec![[255, 255, 255]], Effect::Static, 1.0);
+    looks[GroupKind::Blinders.idx()] = look(0.0, vec![[255, 210, 140]], Effect::Static, 1.0);
+    looks[GroupKind::Strobes.idx()] = look(0.0, vec![[255, 255, 255]], Effect::Static, 1.0);
 
     // LED bars
     let bars = if dance && i > 0.5 {
@@ -156,13 +156,80 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
     } else {
         look(0.3 + 0.5 * i, rot(1), Effect::Breath, 8.0)
     };
-    looks[Group::Bars.idx()] = bars;
-    looks[Group::Extra.idx()] = look(0.4 + 0.5 * i, rot(0), Effect::Static, 1.0);
+    looks[GroupKind::Bars.idx()] = bars;
+    looks[GroupKind::Extra.idx()] = look(0.4 + 0.5 * i, rot(0), Effect::Static, 1.0);
     looks
 }
 
+/// The groups of the rig as the generators see them: the kind of every group
+/// id and a variation number for the 2nd, 3rd… used group of the same kind.
+pub struct Layout {
+    pub slots: usize,
+    groups: Vec<(u32, GroupKind, usize)>,
+}
+
+impl Layout {
+    pub fn of(p: &Project) -> Layout {
+        let mut seen: std::collections::HashMap<GroupKind, usize> = Default::default();
+        let mut groups = vec![];
+        for g in &p.groups {
+            let var = if p.fixtures.iter().any(|f| f.group == g.id) {
+                let n = seen.entry(g.kind).or_insert(0);
+                *n += 1;
+                *n - 1
+            } else {
+                0
+            };
+            groups.push((g.id, g.kind, var));
+        }
+        Layout { slots: p.look_slots(), groups }
+    }
+    /// From one look per kind (`section_looks`) to one look per group.
+    pub fn looks(&self, by_kind: &[GroupLook]) -> Vec<GroupLook> {
+        let mut out = vec![GroupLook::default(); self.slots];
+        for (id, kind, var) in &self.groups {
+            if let (Some(slot), Some(l)) = (out.get_mut(*id as usize), by_kind.get(kind.idx())) {
+                *slot = vary(l, *var);
+            }
+        }
+        out
+    }
+    fn kind_of(&self, id: u32) -> Option<GroupKind> {
+        self.groups.iter().find(|g| g.0 == id).map(|g| g.1)
+    }
+}
+
+/// Another group of the same kind: the colours of the palette in another
+/// order and, every other group, a matching but different movement.
+fn vary(l: &GroupLook, var: usize) -> GroupLook {
+    let mut l = l.clone();
+    if var == 0 {
+        return l;
+    }
+    if l.colors.len() > 1 {
+        let n = l.colors.len();
+        l.colors.rotate_left(var % n);
+    }
+    if var % 2 == 1 {
+        l.movement = match l.movement {
+            Movement::Circle => Movement::Figure8,
+            Movement::Figure8 => Movement::Circle,
+            Movement::PanSweep => Movement::Fan,
+            Movement::Fan => Movement::PanSweep,
+            Movement::Ballyhoo => Movement::Circle,
+            m => m,
+        };
+        if l.movement != Movement::Crowd {
+            l.tilt += 6.0;
+        }
+        l.spread = (l.spread + 0.25).min(1.0);
+    }
+    l
+}
+
 /// Build the whole show (cues + hits) from the analysis with built-in rules.
-pub fn generate(song: &Song) -> (Vec<Cue>, Vec<Hit>) {
+/// Saved positions are never used: recalling them is up to the user.
+pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
     let Some(a) = song.analysis.as_ref() else { return (vec![], vec![]) };
     let pals = palettes(song);
     let dance = a.character.starts_with("Dance");
@@ -179,8 +246,8 @@ pub fn generate(song: &Song) -> (Vec<Cue>, Vec<Hit>) {
         } else {
             0.05
         };
-        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: section_looks(s.kind, s.intensity, &pals, 0, dance) };
-        c.fix();
+        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance)), channels: vec![] };
+        c.fix(layout.slots);
         cues.push(c);
         // variation every 8 bars inside long sections
         let bars = ((s.end - s.start) / bar).round() as usize;
@@ -193,9 +260,10 @@ pub fn generate(song: &Song) -> (Vec<Cue>, Vec<Hit>) {
                     time: t,
                     name: format!("{} · var {}", s.label, var),
                     fade: 0.05,
-                    looks: section_looks(s.kind, s.intensity, &pals, var, dance),
+                    looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, var, dance)),
+                    channels: vec![],
                 };
-                c.fix();
+                c.fix(layout.slots);
                 cues.push(c);
                 k += 8;
                 var += 1;
@@ -216,21 +284,21 @@ pub fn generate(song: &Song) -> (Vec<Cue>, Vec<Hit>) {
                 let t = s.end - bar;
                 let mut looks = section_looks(s.kind, (s.intensity + 0.2).min(1.0), &pals, 1, dance);
                 if roll {
-                    for g in [Group::BackWash, Group::Bars] {
+                    for g in [GroupKind::BackWash, GroupKind::Bars] {
                         let l = &mut looks[g.idx()];
                         l.effect = Effect::Snare;
                         l.colors = vec![[255, 255, 255], pals.chorus[0]];
                     }
                 }
                 if build {
-                    looks[Group::HeadsFront.idx()].movement = Movement::TiltSweep;
-                    looks[Group::HeadsFront.idx()].move_rate = 2.0;
-                    looks[Group::HeadsBack.idx()].movement = Movement::TiltSweep;
-                    looks[Group::HeadsBack.idx()].move_rate = 2.0;
+                    looks[GroupKind::HeadsFront.idx()].movement = Movement::TiltSweep;
+                    looks[GroupKind::HeadsFront.idx()].move_rate = 2.0;
+                    looks[GroupKind::HeadsBack.idx()].movement = Movement::TiltSweep;
+                    looks[GroupKind::HeadsBack.idx()].move_rate = 2.0;
                 }
                 let name = if roll { crate::i18n::t(&format!("Rullata verso {}", n.label)) } else { crate::i18n::t(&format!("Salita verso {}", n.label)) };
-                let mut c = Cue { time: t, name, fade: 0.05, looks };
-                c.fix();
+                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks), channels: vec![] };
+                c.fix(layout.slots);
                 cues.push(c);
                 if build && n.intensity > 0.85 {
                     hits.push(Hit { time: n.start - a.spb() * 2.0, kind: HitKind::Strobe, duration: a.spb() * 2.0 - 0.02 });
@@ -255,6 +323,7 @@ pub fn generate(song: &Song) -> (Vec<Cue>, Vec<Hit>) {
     }
     // fade to black at the end
     let mut end = Cue::blank((a.duration - 0.2).max(0.0), crate::i18n::ts("Buio finale"));
+    end.fix(layout.slots);
     end.fade = 2.5;
     if cues.last().map(|c| c.time < end.time - 1.0).unwrap_or(true) {
         cues.push(end);
@@ -287,8 +356,8 @@ pub fn claude_prompt(song: &Song, project: &Project, catalog: &[FixtureDef]) -> 
         })
         .collect();
     let mut groups = vec![];
-    for g in Group::ALL {
-        let members: Vec<&FixtureInstance> = project.fixtures.iter().filter(|f| f.group == g).collect();
+    for g in &project.groups {
+        let members: Vec<&FixtureInstance> = project.fixtures.iter().filter(|f| f.group == g.id).collect();
         if members.is_empty() {
             continue;
         }
@@ -299,8 +368,9 @@ pub fn claude_prompt(song: &Song, project: &Project, catalog: &[FixtureDef]) -> 
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
-        groups.push(json!({"group": format!("{g:?}"), "description": g.label(), "count": members.len(), "fixture_types": types}));
+        groups.push(json!({"key": format!("g{}", g.id), "name": g.label(), "type": format!("{:?}", g.kind), "description": g.kind.label(), "count": members.len(), "fixture_types": types}));
     }
+    let keys: Vec<String> = groups.iter().filter_map(|g| g.get("key").and_then(|k| k.as_str()).map(|k| k.to_string())).collect();
     let info = json!({
         "song": song.name, "bpm": a.bpm, "beats_per_bar": a.beats_per_bar, "first_downbeat_s": a.offset,
         "duration_s": a.duration, "character": a.character, "sections": sections,
@@ -322,7 +392,7 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - Use at least one cue per section and change looks every 8 bars inside long sections; between 10 and 60 cues.
 - "name": short {lang} name (e.g. {ex}).
 - "fade": seconds of crossfade into the cue (0.05 for punchy changes, 1-3 for calm ones).
-- GROUP keys: only those listed in rig_groups ({gk}).
+- GROUP keys: only the "key" of the groups listed in rig_groups ({gk}). "type" tells what a group is for; when several groups have the same type (e.g. wash and spot moving heads both at the back), give them different but matching looks (other colours of the palette, complementary movements).
 - LOOK = {{"intensity":0..1,"colors":[[r,g,b],...1-3 colors 0-255],"effect":E,"rate":beats per effect cycle (0.25-16),"movement":M,"move_size":0..1,"move_rate":beats per movement cycle (1-32),"tilt":degrees from vertical towards the audience (-30..80),"spread":0..1 phase spread between fixtures,"strobe":0..1 (0 = off),"mirror":true/false (moving heads on the left side do the movement mirrored, for symmetric looks)}}
 - E is one of {eff}; M is one of {mov} (movement only matters for moving heads).
 - Blinders and Strobes should normally stay at intensity 0 in looks and fire through "hits".
@@ -333,7 +403,7 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - End with a cue that fades everything to black at the end of the song.
 "#,
         info = serde_json::to_string_pretty(&info).unwrap_or_default(),
-        gk = Group::ALL.iter().map(|g| format!("{g:?}")).collect::<Vec<_>>().join(", "),
+        gk = keys.join(", "),
         eff = effect_names().join(", "),
         mov = movement_names().join(", "),
         lang = if crate::i18n::is_english() { "English" } else { "Italian" },
@@ -443,7 +513,7 @@ fn parse_look(v: &Value) -> GroupLook {
     l
 }
 
-pub fn parse_claude(text: &str, song: &Song) -> Result<(Vec<Cue>, Vec<Hit>), String> {
+pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue>, Vec<Hit>), String> {
     let a = text.find('{').ok_or("La risposta di Claude non contiene uno show")?;
     let z = text.rfind('}').ok_or("La risposta di Claude non contiene uno show")?;
     let v: Value = serde_json::from_str(&text[a..=z]).map_err(|e| format!("Risposta di Claude non valida: {e}"))?;
@@ -458,11 +528,19 @@ pub fn parse_claude(text: &str, song: &Song) -> Result<(Vec<Cue>, Vec<Hit>), Str
             }
         }
         let mut cue = Cue::blank(t, c.get("name").and_then(|x| x.as_str()).unwrap_or("Cue"));
+        cue.fix(layout.slots);
         cue.fade = c.get("fade").and_then(|x| x.as_f64()).unwrap_or(0.3).clamp(0.0, 10.0);
         if let Some(obj) = c.get("looks").and_then(|l| l.as_object()) {
             for (k, lv) in obj {
-                if let Some(g) = Group::ALL.iter().find(|g| format!("{g:?}").eq_ignore_ascii_case(k)) {
-                    cue.looks[g.idx()] = parse_look(lv);
+                // "g4" = group 4; a kind name ("HeadsBack") = every group of that kind
+                let id = k.strip_prefix(['g', 'G']).and_then(|n| n.parse::<u32>().ok()).filter(|id| layout.kind_of(*id).is_some());
+                let kind = GroupKind::ALL.iter().copied().find(|g| format!("{g:?}").eq_ignore_ascii_case(k));
+                for (gid, gk, _) in &layout.groups {
+                    if Some(*gid) == id || (id.is_none() && Some(*gk) == kind) {
+                        if let Some(slot) = cue.looks.get_mut(*gid as usize) {
+                            *slot = parse_look(lv);
+                        }
+                    }
                 }
             }
         }
@@ -493,4 +571,28 @@ pub fn parse_claude(text: &str, song: &Song) -> Result<(Vec<Cue>, Vec<Hit>), Str
     cues.sort_by(|x, y| x.time.total_cmp(&y.time));
     hits.sort_by(|x, y| x.time.total_cmp(&y.time));
     Ok((cues, hits))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_of_the_same_kind_get_different_looks() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        // the two back moving heads split into "wash" and "spot" groups of the same kind
+        let back: Vec<u32> = p.fixtures.iter().filter(|f| f.group == GroupKind::HeadsBack.idx() as u32).map(|f| f.id).collect();
+        let g = p.add_group("Spot dietro".into(), GroupKind::HeadsBack);
+        p.fixtures.iter_mut().find(|f| f.id == back[1]).unwrap().group = g;
+        let layout = Layout::of(&p);
+        let pals = Pals { cool: PALETTES[0].1, verse: PALETTES[1].1, chorus: PALETTES[2].1, other: PALETTES[3].1 };
+        let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.7, &pals, 0, false));
+        assert_eq!(looks.len(), p.look_slots());
+        let (a, b) = (&looks[GroupKind::HeadsBack.idx()], &looks[g as usize]);
+        assert!(a.intensity > 0.0 && a.intensity == b.intensity);
+        assert_ne!(a.colors, b.colors);
+        assert_ne!(a.movement, b.movement);
+        assert_eq!(b.position, None);
+    }
 }

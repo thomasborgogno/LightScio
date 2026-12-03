@@ -66,6 +66,7 @@ fn rate_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut f32, opts: &[
 impl App {
     pub fn ui_show(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("transport").show(ctx, |ui| self.transport_bar(ui));
+        self.cue_faders_panel(ctx);
         egui::SidePanel::right("inspector").default_width(340.0).min_width(280.0).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.inspector(ui));
         });
@@ -79,9 +80,9 @@ impl App {
             let avail = ui.available_size();
             let stage_h = (avail.y * self.project.view.stage_frac).clamp(80.0, (avail.y - 160.0).max(80.0));
             let t = self.now();
-            if let Some(id) = stage::draw_perspective(ui, vec2(avail.x, stage_h), &self.project, &self.catalog, &self.states, self.sel_fixture, t) {
-                self.sel_fixture = Some(id);
-                self.sel_set = [id].into_iter().collect();
+            if let Some(stage::StageClick::Fixture(id)) = stage::draw_perspective(ui, vec2(avail.x, stage_h), &self.project, &self.catalog, &self.states, self.sel_fixture, t, None, &[]) {
+                let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
+                self.select_fixture(id, add);
             }
             // draggable divider between stage and timeline
             let (sp, spp) = ui.allocate_painter(vec2(avail.x, 8.0), Sense::drag());
@@ -251,8 +252,9 @@ impl App {
             return;
         }
         self.push_undo();
+        let layout = autoshow::Layout::of(&self.project);
         if let Some(s) = self.cur_song_mut() {
-            let (c, h) = autoshow::generate(s);
+            let (c, h) = autoshow::generate(s, &layout);
             s.cues = c;
             s.hits = h;
         }
@@ -482,7 +484,10 @@ impl App {
             lanes::draw_wave(&painter_c, x0, rect.right(), &xt, dur, y_tr + h_tr * row as f32, h_tr, peaks, &tr.env, role_color(tr.role));
         }
 
-        // cues
+        // cues, coloured like the main backlight group
+        let p = &self.project;
+        let used = |g: &&GroupDef| p.fixtures.iter().any(|f| f.group == g.id);
+        let color_group = p.groups.iter().filter(used).find(|g| g.kind == GroupKind::BackWash).or_else(|| p.groups.iter().find(used)).map(|g| g.id as usize).unwrap_or(GroupKind::BackWash.idx());
         let mut cue_boxes: Vec<(usize, Rect)> = vec![];
         for (i, c) in song.cues.iter().enumerate() {
             let x = tx(c.time);
@@ -490,7 +495,7 @@ impl App {
             if next_x < x0 || x > rect.right() {
                 continue;
             }
-            let col = c.looks.get(Group::BackWash.idx()).and_then(|l| l.colors.first()).copied().unwrap_or([200, 200, 200]);
+            let col = c.looks.get(color_group).and_then(|l| l.colors.first()).copied().unwrap_or([200, 200, 200]);
             let r = Rect::from_min_max(pos2(x, y_cue + 3.0), pos2(next_x.max(x + 6.0), y_cue + h_cue - 3.0));
             painter_c.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(col[0] / 3 + 20, col[1] / 3 + 20, col[2] / 3 + 20, 255));
             painter_c.rect_filled(Rect::from_min_max(r.min, pos2(x + 4.0, r.max.y)), 1.0, c32(col));
@@ -750,9 +755,11 @@ impl App {
                 }
                 Act::AddCue(t) => {
                     self.push_undo();
+                    let slots = self.project.look_slots();
                     let Some(s) = self.cur_song_mut() else { continue };
                     let prev = s.cues.iter().rev().find(|c| c.time <= t).cloned();
                     let mut c = prev.unwrap_or_else(|| Cue::blank(t, ts("Scena")));
+                    c.fix(slots);
                     c.time = t;
                     c.name = crate::i18n::t(&format!("Scena {}", s.cues.len() + 1));
                     s.cues.push(c);
@@ -853,9 +860,10 @@ impl App {
         }
         if regen {
             self.push_undo();
+            let layout = autoshow::Layout::of(&self.project);
             if let Some(s) = self.cur_song_mut() {
                 let (a, b) = (s.sections[i].start, s.sections[i].end);
-                let (cues, hits) = autoshow::generate(s);
+                let (cues, hits) = autoshow::generate(s, &layout);
                 s.cues.retain(|c| c.time < a - 1e-6 || c.time >= b - 1e-6);
                 s.cues.extend(cues.into_iter().filter(|c| c.time >= a - 1e-6 && c.time < b - 1e-6));
                 s.hits.retain(|h| h.time < a - 1e-6 || h.time >= b - 1e-6);
@@ -901,20 +909,35 @@ impl App {
     }
 
     fn inspect_cue(&mut self, ui: &mut egui::Ui, i: usize) {
-        let groups: Vec<(Group, usize, bool)> = Group::ALL
+        // (group id, name, fixtures, has moving heads, positions that cover some of its heads)
+        let groups: Vec<(u32, String, usize, bool, Vec<(u32, String)>)> = self
+            .project
+            .groups
             .iter()
             .map(|g| {
-                let members: Vec<&FixtureInstance> = self.project.fixtures.iter().filter(|f| f.group == *g).collect();
+                let members: Vec<&FixtureInstance> = self.project.fixtures.iter().filter(|f| f.group == g.id).collect();
                 let moving = members.iter().any(|f| self.project.def(&self.catalog, &f.def_id).map(|d| d.kind.is_moving()).unwrap_or(false));
-                (*g, members.len(), moving)
+                let positions = self
+                    .project
+                    .positions
+                    .iter()
+                    .filter(|p| members.iter().any(|f| p.aim(f.id).is_some()))
+                    .map(|p| (p.id, p.name.clone()))
+                    .collect();
+                (g.id, g.label(), members.len(), moving, positions)
             })
             .collect();
+        let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
+        let slots = self.project.look_slots();
         let ana = self.cur_song().and_then(|s| s.analysis.clone()).unwrap_or_default();
         let show_all = self.show_all_groups;
         let mut delete = false;
         let mut dup = false;
         let mut jump = None;
         let mut copy_prev = false;
+        let mut toggle_faders = false;
+        let mut release_channels = false;
+        let faders_on = self.show_cue_faders;
         {
             let Some(s) = self.cur_song_mut() else { return };
             let ncues = s.cues.len();
@@ -956,19 +979,37 @@ impl App {
                 }
             });
             let _ = ncues;
+            c.fix(slots);
+            // advanced: DMX channels set by hand in this scene
+            ui.horizontal_wrapped(|ui| {
+                let on = ui
+                    .add(egui::Button::selectable(faders_on, ts("🎚 Canali DMX della scena")))
+                    .on_hover_text(ts("Modalità avanzata: fader dei canali DMX per questa scena. Un canale impostato a mano vince su quello che la scena dà al suo gruppo."));
+                if on.clicked() {
+                    toggle_faders = true;
+                }
+                if !c.channels.is_empty() {
+                    let txt = if c.channels.len() == 1 { ts("1 canale fissato a mano").to_string() } else { t(&format!("{} canali fissati a mano", c.channels.len())) };
+                    ui.label(RichText::new(txt).color(Color32::from_rgb(255, 170, 40)));
+                    if ui.small_button(ts("Rilascia tutti")).on_hover_text(ts("Tutti i canali di questa scena tornano a seguire i gruppi")).clicked() {
+                        release_channels = true;
+                    }
+                }
+            });
             ui.separator();
-            for (g, count, moving) in &groups {
+            for (gid, gname, count, moving, positions) in &groups {
                 if *count == 0 && !show_all {
                     continue;
                 }
-                let look = &mut c.looks[g.idx()];
+                let Some(look) = c.looks.get_mut(*gid as usize) else { continue };
                 let col = look.colors.first().copied().unwrap_or([255, 255, 255]);
-                let title = RichText::new(crate::i18n::t(&format!("{}  ({} fari) — {}%", g.label(), count, (look.intensity * 100.0) as i32))).color(if look.intensity > 0.01 {
+                let title = RichText::new(crate::i18n::t(&format!("{}  ({} fari) — {}%", gname, count, (look.intensity * 100.0) as i32))).color(if look.intensity > 0.01 {
                     c32(col)
                 } else {
                     Color32::GRAY
                 });
-                egui::CollapsingHeader::new(title).id_salt(("grp", g.idx())).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
+                let g = gid;
+                egui::CollapsingHeader::new(title).id_salt(("grp", *g)).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(ts("Intensità"));
                         ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0));
@@ -1006,7 +1047,7 @@ impl App {
                     });
                     ui.horizontal(|ui| {
                         ui.label(ts("Effetto"));
-                        egui::ComboBox::from_id_salt(("eff", g.idx())).selected_text(look.effect.label()).width(150.0).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt(("eff", *g)).selected_text(look.effect.label()).width(150.0).show_ui(ui, |ui| {
                             for e in Effect::ALL {
                                 ui.selectable_value(&mut look.effect, e, e.label());
                             }
@@ -1015,13 +1056,32 @@ impl App {
                     if !matches!(look.effect, Effect::Static | Effect::Off | Effect::Kick | Effect::Snare | Effect::Sparkle) {
                         ui.horizontal(|ui| {
                             ui.label(ts("Velocità"));
-                            rate_combo(ui, ("rate", g.idx()), &mut look.rate, &RATES);
+                            rate_combo(ui, ("rate", *g), &mut look.rate, &RATES);
                         });
                     }
                     if *moving || show_all {
                         ui.horizontal(|ui| {
+                            ui.label(ts("Posizione"));
+                            let free = ts("— libera —");
+                            let cur = look.position.and_then(|id| pos_names.iter().find(|p| p.0 == id)).map(|p| p.1.clone()).unwrap_or_else(|| free.to_string());
+                            egui::ComboBox::from_id_salt(("pos", *g))
+                                .selected_text(cur)
+                                .width(150.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut look.position, None, free);
+                                    for (pid, pname) in positions {
+                                        ui.selectable_value(&mut look.position, Some(*pid), pname);
+                                    }
+                                })
+                                .response
+                                .on_hover_text(ts("Posizione salvata in «Fari e palco ▸ 🎯 Posizioni» (es. «Cantante»): le teste puntano lì; il movimento scelto si fa attorno a quel punto."));
+                        });
+                        if positions.is_empty() && look.position.is_none() {
+                            ui.label(RichText::new(ts("Nessuna posizione per queste teste: creale in «Fari e palco ▸ 🎯 Posizioni».")).size(10.5).color(Color32::GRAY));
+                        }
+                        ui.horizontal(|ui| {
                             ui.label(ts("Movimento"));
-                            egui::ComboBox::from_id_salt(("mv", g.idx())).selected_text(look.movement.label()).width(150.0).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("mv", *g)).selected_text(look.movement.label()).width(150.0).show_ui(ui, |ui| {
                                 for m in Movement::ALL {
                                     ui.selectable_value(&mut look.movement, m, m.label());
                                 }
@@ -1034,15 +1094,18 @@ impl App {
                             });
                             ui.horizontal(|ui| {
                                 ui.label(ts("Ciclo"));
-                                rate_combo(ui, ("mrate", g.idx()), &mut look.move_rate, &MOVE_RATES);
+                                rate_combo(ui, ("mrate", *g), &mut look.move_rate, &MOVE_RATES);
                             });
                             ui.checkbox(&mut look.mirror, ts("⇋ Specchia sinistra / destra"))
                                 .on_hover_text(ts("Le teste a sinistra del palco fanno lo stesso movimento ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra)"));
                         }
-                        ui.horizontal(|ui| {
-                            ui.label(ts("Inclinazione"));
-                            ui.add(egui::Slider::new(&mut look.tilt, -40.0..=85.0).suffix("°"));
-                        });
+                        // with a position the tilt comes from it
+                        if look.position.is_none() {
+                            ui.horizontal(|ui| {
+                                ui.label(ts("Inclinazione"));
+                                ui.add(egui::Slider::new(&mut look.tilt, -40.0..=85.0).suffix("°"));
+                            });
+                        }
                     }
                     ui.horizontal(|ui| {
                         ui.label(ts("Sfasamento"));
@@ -1056,6 +1119,15 @@ impl App {
             }
         }
         ui.checkbox(&mut self.show_all_groups, ts("Mostra anche i gruppi senza fari"));
+        if toggle_faders {
+            self.show_cue_faders = !self.show_cue_faders;
+        }
+        if release_channels {
+            self.push_undo();
+            if let Some(c) = self.cur_song_mut().and_then(|s| s.cues.get_mut(i)) {
+                c.channels.clear();
+            }
+        }
         if let Some(t) = jump {
             self.seek(t);
             self.play();
@@ -1065,6 +1137,7 @@ impl App {
             if let Some(s) = self.cur_song_mut() {
                 if i > 0 && i < s.cues.len() {
                     s.cues[i].looks = s.cues[i - 1].looks.clone();
+                    s.cues[i].channels = s.cues[i - 1].channels.clone();
                 }
             }
         }

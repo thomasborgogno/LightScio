@@ -755,3 +755,106 @@ Tieni premuto: flash al massimo · doppio tap: fissa al massimo ||| Hold: flash 
 Seleziona un faro nella lista o sul palco: qui compaiono i suoi canali DMX. ||| Select a light in the list or on the stage: its DMX channels appear here.
 🎚 {} canali manuali ✕ ||| 🎚 {0} manual channels ✕
 Questi canali sono impostati a mano e sovrascrivono lo show. Clic: tornano tutti allo show. ||| These channels are set by hand and override the show. Click: all go back to the show.
+
+# ---------------- custom groups
+👥 Gruppi ({}) ||| 👥 Groups ({0})
+Ogni scena dà colori, effetti e movimenti a ogni gruppo. Il tipo dice ai generatori automatici e ai colpi come usarlo: più gruppi possono avere lo stesso tipo (es. «Wash dietro» e «Spot dietro»). ||| Every scene gives colours, effects and movements to every group. The type tells the automatic generators and the hits how to use it: several groups can have the same type (e.g. "Back wash" and "Back spots").
+Tipo del gruppo: come lo usano i generatori automatici e i colpi ||| Group type: how the automatic generators and the hits use it
+{} fari ||| {0} lights
+Seleziona i fari del gruppo ||| Select the lights of the group
+Elimina il gruppo (solo se è vuoto) ||| Delete the group (only when empty)
+➕ Nuovo gruppo ||| ➕ New group
+➕ Nuovo gruppo con i selezionati ||| ➕ New group with the selected
+Nuovo gruppo {} ||| New group {0}
+Gruppo {} ||| Group {0}
+Gruppo creato: dagli un nome e scegli il tipo. Nelle scene ha i suoi colori, effetti e movimenti. ||| Group created: give it a name and choose its type. In the scenes it has its own colours, effects and movements.
+
+# ---------------- replace model / local library
+🔁 Sostituisci modello con «{}» ||| 🔁 Replace model with "{0}"
+Usa il modello scelto nel catalogo a sinistra (anche dalla libreria fixture o da quella locale). Lo show resta uguale: i canali impostati a mano nelle scene passano ai canali equivalenti del nuovo modello. ||| Use the model picked in the catalog on the left (also from the fixture library or the local one). The show stays the same: the channels set by hand in the scenes move to the matching channels of the new model.
+{} fari ora sono «{}» ||| {0} lights are now "{1}"
+ — attenzione: alcuni indirizzi DMX ora si sovrappongono (usa «Indirizzi in sequenza» o «Ripatch automatico») |||  — warning: some DMX addresses now overlap (use "Addresses in sequence" or "Automatic repatch")
+Per dare questo modello ai fari selezionati sul palco usa «🔁 Sostituisci modello» nel pannello a destra. ||| To give this model to the lights selected on stage use "🔁 Replace model" in the panel on the right.
+📁 Libreria locale ||| 📁 Local library
+📥 Importa… ||| 📥 Import…
+Importa fixture in formato Open Fixture Library (.json, anche quelle create con l'editor del sito): vengono copiate nella libreria locale del programma ||| Import fixtures in Open Fixture Library format (.json, also those made with the site's editor): they are copied into the program's local library
+Nessuna fixture importata. ||| No fixtures imported.
+📁 Dalla libreria locale ||| 📁 From the local library
+🗑 Togli dalla libreria locale ||| 🗑 Remove from the local library
+Cancella la fixture importata. I fari già sul palco restano: il loro modello è salvato nel progetto. ||| Deletes the imported fixture. Lights already on stage stay: their model is saved in the project.
+«{}» tolta dalla libreria locale ||| "{0}" removed from the local library
+Impossibile togliere la fixture: {} ||| Cannot remove the fixture: {0}
+Fixture Open Fixture Library ||| Open Fixture Library fixture
+Importa fixture nella libreria locale ||| Import fixtures into the local library
+Le fixture vengono copiate nella libreria locale del programma e restano disponibili in tutti i progetti, nel catalogo sotto «📁 Libreria locale». ||| The fixtures are copied into the program's local library and stay available in every project, in the catalog under "📁 Local library".
+Faro ||| Light
+Marca ||| Manufacturer
+marca ||| manufacturer
+Esito ||| Result
+{} modi DMX ||| {0} DMX modes
+ · sostituisce quella già importata |||  · replaces the one already imported
+📥 Importa {} fixture ||| 📥 Import {0} fixtures
+Importate {} fixture nella libreria locale: scegline una nel catalogo per aggiungerla al palco o per sostituire il modello dei fari selezionati. ||| Imported {0} fixtures into the local library: pick one in the catalog to add it to the stage or to replace the model of the selected lights.
+Importate {} fixture; errori: {} ||| Imported {0} fixtures; errors: {1}
+manca il nome del faro ("name") ||| the fixture name ("name") is missing
+nessun modo DMX valido ||| no valid DMX mode
+non sembra una fixture in formato Open Fixture Library (mancano i "modes") ||| this does not look like an Open Fixture Library fixture (no "modes")
+cartella dei dati dell'app non disponibile ||| app data folder not available
+
+# ---------------- moving-head positions
+🎯 Posizioni ||| 🎯 Positions
+Posizioni delle teste mobili valide per tutto lo show (es. «Cantante»): si puntano con un clic sul palco 2.5D ||| Moving-head positions valid for the whole show (e.g. "Singer"): aimed with a click on the 2.5D stage
+Clic su un faro: selezionalo (Ctrl/Maiusc: aggiungi) · clic sul pavimento o sul fondale: le teste selezionate della posizione puntano lì (se nessuna è selezionata, tutte). ||| Click a light: select it (Ctrl/Shift: add) · click the floor or the backdrop: the selected heads of the position point there (all of them when none is selected).
+🎯 Posizioni delle teste mobili ||| 🎯 Moving-head positions
+Valgono per tutto lo show: nelle scene si richiamano dal gruppo (voce «Posizione»). ||| Valid for the whole show: scenes recall them from the group ("Position").
+Sul palco non ci sono teste mobili. ||| There are no moving heads on stage.
+Nessuna posizione. Seleziona le teste (o nessuna, per usarle tutte) e premi «➕ Nuova». ||| No positions. Select the heads (or none, to use them all) and press "➕ New".
+{}  ({} teste) ||| {0}  ({1} heads)
+{} ({} teste) ||| {0} ({1} heads)
+➕ Nuova ||| ➕ New
+Nuova posizione con le teste selezionate (se nessuna è selezionata, tutte) ||| New position with the selected heads (all of them when none is selected)
+Duplica la posizione ||| Duplicate the position
+Elimina la posizione (le scene che la usano tornano al movimento libero) ||| Delete the position (scenes using it go back to free movement)
+Posizione {} ||| Position {0}
+Posizione creata: dalle un nome e clicca sul palco dove devono puntare le teste. ||| Position created: name it and click on the stage where the heads must point.
+Crea o scegli una posizione. ||| Create or pick a position.
+💡 Accendi le teste ||| 💡 Light the heads
+Mentre modifichi, le teste della posizione si accendono in bianco (anche sull'uscita DMX) per vedere dove puntano ||| While editing, the heads of the position light up in white (also on the DMX output) to see where they point
+Altezza del punto ||| Point height
+Clic sul pavimento: le teste puntano a questa altezza sopra il punto cliccato (0 = pavimento, 1,2 ≈ busto di chi suona). Clic sul fondale: puntano lì. ||| Click on the floor: the heads point at this height above the clicked spot (0 = floor, 1.2 ≈ a player's chest). Click on the backdrop: they point there.
+➕ Aggiungi i selezionati ||| ➕ Add the selected
+➖ Togli i selezionati ||| ➖ Remove the selected
+Aggiungi un gruppo… ||| Add a group…
+Nessuna selezione ||| Clear selection
+Deseleziona: clic e frecce muovono tutte le teste della posizione ||| Deselect: clicks and arrows move all the heads of the position
+Ritocco di {} teste: ||| Fine-tune {0} heads:
+Verso il fondo ||| Towards the back
+Verso il pubblico ||| Towards the audience
+Testa ||| Head
+Pan ||| Pan
+Tilt ||| Tilt
+Punta su ||| Points at
+Clic: seleziona · Ctrl+clic: aggiungi alla selezione ||| Click: select · Ctrl+click: add to the selection
+x {} · prof. {} · h {} m ||| x {0} · depth {1} · h {2} m
+regolata a mano ||| set by hand
+Togli dalla posizione ||| Remove from the position
+{} teste puntate su x {} m, profondità {} m, altezza {} m ||| {0} heads aimed at x {1} m, depth {2} m, height {3} m
+— libera — ||| — free —
+Posizione salvata in «Fari e palco ▸ 🎯 Posizioni» (es. «Cantante»): le teste puntano lì; il movimento scelto si fa attorno a quel punto. ||| Position saved in "Lights & stage ▸ 🎯 Positions" (e.g. "Singer"): the heads point there; the chosen movement happens around that point.
+Nessuna posizione per queste teste: creale in «Fari e palco ▸ 🎯 Posizioni». ||| No positions for these heads: create them in "Lights & stage ▸ 🎯 Positions".
+
+# ---------------- scene channels (advanced)
+🎚 Canali DMX della scena ||| 🎚 Scene DMX channels
+Modalità avanzata: fader dei canali DMX per questa scena. Un canale impostato a mano vince su quello che la scena dà al suo gruppo. ||| Advanced mode: DMX channel faders for this scene. A channel set by hand wins over what the scene gives to its group.
+{} canali fissati a mano ||| {0} channels set by hand
+Rilascia tutti ||| Release all
+Tutti i canali di questa scena tornano a seguire i gruppi ||| All the channels of this scene follow the groups again
+Seleziona una scena nella timeline: qui ne imposti a mano i canali DMX. ||| Select a scene in the timeline: here you set its DMX channels by hand.
+Scena {} «{}» ||| Scene {0} "{1}"
+Tutti i canali della scena tornano a seguire i gruppi ||| All the channels of the scene follow the groups again
+I canali dei fari mostrati tornano a seguire la scena ||| The channels of the lights shown follow the scene again
+⏩ Vai alla scena ||| ⏩ Go to the scene
+Porta la riproduzione su questa scena per vederla sul palco ||| Move the playhead to this scene to see it on stage
+Il valore fissato qui vince su quello che la scena dà al gruppo del faro (i colpi restano sopra) · doppio tap sul fader: valore di riposo · tasto destro o tieni premuto: torna alla scena · ⚡ flash solo di prova ||| The value set here wins over what the scene gives to the light's group (hits stay on top) · double tap on the fader: rest value · right click or hold: back to the scene · ⚡ flash only for testing
+Tieni premuto: flash di prova (non resta nella scena) · doppio tap: fissa al massimo nella scena ||| Hold: test flash (not kept in the scene) · double tap: set to full in the scene
+1 canale fissato a mano ||| 1 channel set by hand

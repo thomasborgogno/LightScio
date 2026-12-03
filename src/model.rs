@@ -318,9 +318,10 @@ impl FixtureDef {
     }
 }
 
-/// Logical groups the show is programmed on.
+/// Kind of a fixture group: tells the automatic show and the hits what the
+/// group is for (several groups can be of the same kind).
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Hash)]
-pub enum Group {
+pub enum GroupKind {
     FrontWash,
     BackWash,
     Blinders,
@@ -331,31 +332,98 @@ pub enum Group {
     Extra,
 }
 
-impl Group {
-    pub const ALL: [Group; 8] = [
-        Group::FrontWash,
-        Group::BackWash,
-        Group::Blinders,
-        Group::HeadsFront,
-        Group::HeadsBack,
-        Group::Strobes,
-        Group::Bars,
-        Group::Extra,
+impl GroupKind {
+    pub const ALL: [GroupKind; 8] = [
+        GroupKind::FrontWash,
+        GroupKind::BackWash,
+        GroupKind::Blinders,
+        GroupKind::HeadsFront,
+        GroupKind::HeadsBack,
+        GroupKind::Strobes,
+        GroupKind::Bars,
+        GroupKind::Extra,
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Group::FrontWash => ts("Wash frontale"),
-            Group::BackWash => ts("Controluce (PAR dietro)"),
-            Group::Blinders => ts("Accecatori"),
-            Group::HeadsFront => ts("Teste mobili davanti"),
-            Group::HeadsBack => ts("Teste mobili dietro"),
-            Group::Strobes => ts("Strobo"),
-            Group::Bars => ts("Barre LED"),
-            Group::Extra => ts("Altro"),
+            GroupKind::FrontWash => ts("Wash frontale"),
+            GroupKind::BackWash => ts("Controluce (PAR dietro)"),
+            GroupKind::Blinders => ts("Accecatori"),
+            GroupKind::HeadsFront => ts("Teste mobili davanti"),
+            GroupKind::HeadsBack => ts("Teste mobili dietro"),
+            GroupKind::Strobes => ts("Strobo"),
+            GroupKind::Bars => ts("Barre LED"),
+            GroupKind::Extra => ts("Altro"),
         }
     }
     pub fn idx(self) -> usize {
-        Group::ALL.iter().position(|g| *g == self).unwrap_or(0)
+        GroupKind::ALL.iter().position(|g| *g == self).unwrap_or(0)
+    }
+}
+
+/// A group of fixtures the show is programmed on. The first ones (ids 0..8)
+/// are the default groups, one per kind, so older shows keep working.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct GroupDef {
+    /// Index of the group's look in every cue.
+    pub id: u32,
+    /// Empty: the name of the kind (follows the language).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub kind: GroupKind,
+}
+
+impl GroupDef {
+    pub fn label(&self) -> String {
+        if self.name.trim().is_empty() {
+            self.kind.label().to_string()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+pub fn default_groups() -> Vec<GroupDef> {
+    GroupKind::ALL.iter().enumerate().map(|(i, k)| GroupDef { id: i as u32, name: String::new(), kind: *k }).collect()
+}
+
+/// Group of a fixture: a group id, or (older files) the name of a kind.
+fn de_group<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Any {
+        Id(u32),
+        Kind(GroupKind),
+    }
+    Ok(match Any::deserialize(d)? {
+        Any::Id(i) => i,
+        Any::Kind(k) => k.idx() as u32,
+    })
+}
+
+/// Where one moving head points in a saved position.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Aim {
+    pub fixture: u32,
+    pub pan: f32,
+    /// Degrees from vertical, + = towards the audience.
+    pub tilt: f32,
+    /// Point on stage it was aimed at by clicking (x, depth, height), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<[f32; 3]>,
+}
+
+/// A named position for moving heads ("Cantante", "X in aria"…), valid for the
+/// whole show: scenes recall it by id.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct AimPosition {
+    pub id: u32,
+    pub name: String,
+    pub aims: Vec<Aim>,
+}
+
+impl AimPosition {
+    pub fn aim(&self, fixture: u32) -> Option<&Aim> {
+        self.aims.iter().find(|a| a.fixture == fixture)
     }
 }
 
@@ -373,7 +441,9 @@ pub struct FixtureInstance {
     pub z: f32,
     /// Hanging upside down from a truss.
     pub hanging: bool,
-    pub group: Group,
+    /// Id of the group (see `Project::groups`).
+    #[serde(deserialize_with = "de_group")]
+    pub group: u32,
     /// Static aim (for non-moving fixtures) / home pan for moving heads, degrees.
     #[serde(default)]
     pub aim_pan: f32,
@@ -851,6 +921,10 @@ pub struct GroupLook {
     pub strobe: f32,
     /// Moving heads on the left of the stage do the movement mirrored.
     pub mirror: bool,
+    /// Saved position (`Project::positions`) the moving heads point to; the
+    /// movement happens around it. Chosen by the user, never by the generators.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
 }
 
 impl Default for GroupLook {
@@ -867,8 +941,19 @@ impl Default for GroupLook {
             spread: 0.5,
             strobe: 0.0,
             mirror: false,
+            position: None,
         }
     }
+}
+
+/// A DMX channel set by hand in a scene: it wins over what the scene's look
+/// gives that channel (but not over the hits).
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct CueChannel {
+    pub fixture: u32,
+    /// Channel index inside the fixture (not the DMX address: re-patching keeps it).
+    pub ch: u16,
+    pub value: u8,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -876,19 +961,37 @@ pub struct Cue {
     pub time: f64,
     pub name: String,
     pub fade: f64,
+    /// One look per group id.
     pub looks: Vec<GroupLook>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<CueChannel>,
 }
 
 impl Cue {
     pub fn blank(time: f64, name: &str) -> Cue {
-        Cue { time, name: name.to_string(), fade: 0.3, looks: vec![GroupLook::default(); Group::ALL.len()] }
+        Cue { time, name: name.to_string(), fade: 0.3, looks: vec![GroupLook::default(); GroupKind::ALL.len()], channels: vec![] }
     }
-    pub fn fix(&mut self) {
-        self.looks.resize(Group::ALL.len(), GroupLook::default());
+    /// One look per group slot (`Project::look_slots`), no empty colour lists.
+    pub fn fix(&mut self, slots: usize) {
+        if self.looks.len() < slots {
+            self.looks.resize(slots, GroupLook::default());
+        }
         for l in &mut self.looks {
             if l.colors.is_empty() {
                 l.colors.push([255, 255, 255]);
             }
+        }
+    }
+    /// Set (Some) or release (None) a channel of the scene.
+    pub fn set_channel(&mut self, fixture: u32, ch: usize, value: Option<u8>) {
+        let pos = self.channels.iter().position(|c| c.fixture == fixture && c.ch as usize == ch);
+        match (pos, value) {
+            (Some(i), Some(v)) => self.channels[i].value = v,
+            (Some(i), None) => {
+                self.channels.remove(i);
+            }
+            (None, Some(v)) => self.channels.push(CueChannel { fixture, ch: ch as u16, value: v }),
+            (None, None) => {}
         }
     }
 }
@@ -997,6 +1100,12 @@ pub struct Project {
     pub next_id: u32,
     #[serde(default)]
     pub view: ViewSettings,
+    /// Fixture groups (older files: the default ones).
+    #[serde(default = "default_groups")]
+    pub groups: Vec<GroupDef>,
+    /// Saved moving-head positions, valid for the whole show.
+    #[serde(default)]
+    pub positions: Vec<AimPosition>,
 }
 
 /// A lighting setup on its own (to convert a show to other lights).
@@ -1005,6 +1114,10 @@ pub struct Rig {
     pub stage: Stage,
     pub custom_defs: Vec<FixtureDef>,
     pub fixtures: Vec<FixtureInstance>,
+    #[serde(default = "default_groups")]
+    pub groups: Vec<GroupDef>,
+    #[serde(default)]
+    pub positions: Vec<AimPosition>,
 }
 
 impl Default for Project {
@@ -1018,21 +1131,37 @@ impl Default for Project {
             settings: Settings::default(),
             next_id: 1,
             view: ViewSettings::default(),
+            groups: default_groups(),
+            positions: vec![],
         }
     }
 }
 
 impl Project {
     pub fn fix(&mut self) {
+        // every fixture belongs to an existing group
+        let missing: Vec<u32> = self.fixtures.iter().map(|f| f.group).filter(|g| self.group(*g).is_none()).collect();
+        for id in missing {
+            if self.group(id).is_none() {
+                let kind = GroupKind::ALL.get(id as usize).copied().unwrap_or(GroupKind::Extra);
+                let name = if (id as usize) < GroupKind::ALL.len() { String::new() } else { crate::i18n::t(&format!("Gruppo {}", id)) };
+                self.groups.push(GroupDef { id, name, kind });
+            }
+        }
+        let slots = self.look_slots();
         for s in &mut self.songs {
             for c in &mut s.cues {
-                c.fix();
+                c.fix(slots);
             }
             s.sort();
         }
         let max = self.fixtures.iter().map(|f| f.id).max().unwrap_or(0);
         if self.next_id <= max {
             self.next_id = max + 1;
+        }
+        let ids: Vec<u32> = self.fixtures.iter().map(|f| f.id).collect();
+        for p in &mut self.positions {
+            p.aims.retain(|a| ids.contains(&a.fixture));
         }
     }
     pub fn def<'a>(&'a self, catalog: &'a [FixtureDef], id: &str) -> Option<&'a FixtureDef> {
@@ -1047,6 +1176,119 @@ impl Project {
         }
         end.min(512)
     }
+
+    // ------------------------------------------------------------ groups
+
+    pub fn group(&self, id: u32) -> Option<&GroupDef> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+    pub fn group_kind(&self, id: u32) -> GroupKind {
+        self.group(id).map(|g| g.kind).unwrap_or(GroupKind::Extra)
+    }
+    /// Number of looks every cue needs (highest group id + 1).
+    pub fn look_slots(&self) -> usize {
+        self.groups.iter().map(|g| g.id as usize + 1).max().unwrap_or(0).max(GroupKind::ALL.len())
+    }
+    /// The group new fixtures of this kind go to: the default one, else the first
+    /// of that kind, else a new one.
+    pub fn ensure_group(&mut self, kind: GroupKind) -> u32 {
+        let found = self
+            .groups
+            .iter()
+            .find(|g| g.kind == kind && g.id as usize == kind.idx() && g.name.is_empty())
+            .or_else(|| self.groups.iter().find(|g| g.kind == kind))
+            .map(|g| g.id);
+        found.unwrap_or_else(|| self.add_group(String::new(), kind))
+    }
+    /// Smallest free id: a deleted group leaves its looks reset, so reusing it is safe.
+    pub fn add_group(&mut self, name: String, kind: GroupKind) -> u32 {
+        let id = (0..).find(|i| self.group(*i).is_none()).unwrap_or(0);
+        self.groups.push(GroupDef { id, name, kind });
+        let slots = self.look_slots();
+        for s in &mut self.songs {
+            for c in &mut s.cues {
+                c.fix(slots);
+            }
+        }
+        id
+    }
+    /// Remove an empty group; its look in every scene goes back to "off".
+    pub fn remove_group(&mut self, id: u32) {
+        if self.fixtures.iter().any(|f| f.group == id) {
+            return;
+        }
+        self.groups.retain(|g| g.id != id);
+        for s in &mut self.songs {
+            for c in &mut s.cues {
+                if let Some(l) = c.looks.get_mut(id as usize) {
+                    *l = GroupLook::default();
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ positions
+
+    pub fn position(&self, id: u32) -> Option<&AimPosition> {
+        self.positions.iter().find(|p| p.id == id)
+    }
+    pub fn new_position_id(&self) -> u32 {
+        self.positions.iter().map(|p| p.id + 1).max().unwrap_or(1)
+    }
+
+    /// After fixtures got another model: the channels set by hand in the scenes
+    /// move to the channel of the new model that does the same thing; the others
+    /// are dropped. `old` is the model each fixture had (by fixture id).
+    pub fn remap_fixture_channels(&mut self, old: &[(u32, FixtureDef)], new: &FixtureDef) {
+        for (id, od) in old {
+            let map = channel_map(od, new);
+            for s in &mut self.songs {
+                for c in &mut s.cues {
+                    c.channels.retain_mut(|x| {
+                        if x.fixture != *id {
+                            return true;
+                        }
+                        match map.get(x.ch as usize).copied().flatten() {
+                            Some(n) => {
+                                x.ch = n as u16;
+                                true
+                            }
+                            None => false,
+                        }
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// For each channel of `old`, the channel of `new` that does the same thing:
+/// same kind and name, else the same kind in the same order. Unknown channels
+/// ("Altro", "Valore fisso") are matched only by name.
+pub fn channel_map(old: &FixtureDef, new: &FixtureDef) -> Vec<Option<usize>> {
+    let mut used = vec![false; new.channels.len()];
+    let mut out = vec![None; old.channels.len()];
+    let same_name = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    for (i, c) in old.channels.iter().enumerate() {
+        if let Some(j) = (0..new.channels.len()).find(|&j| !used[j] && new.channels[j].kind == c.kind && same_name(&new.channels[j].name, &c.name)) {
+            used[j] = true;
+            out[i] = Some(j);
+        }
+    }
+    for (i, c) in old.channels.iter().enumerate() {
+        if out[i].is_some() || matches!(c.kind, ChannelKind::Other | ChannelKind::Fixed) {
+            continue;
+        }
+        // k-th channel of this kind in the old model -> k-th in the new one
+        let k = old.channels[..i].iter().filter(|x| x.kind == c.kind).count();
+        if let Some(j) = (0..new.channels.len()).filter(|&j| new.channels[j].kind == c.kind).nth(k) {
+            if !used[j] {
+                used[j] = true;
+                out[i] = Some(j);
+            }
+        }
+    }
+    out
 }
 
 impl FixtureInstance {
@@ -1056,26 +1298,26 @@ impl FixtureInstance {
 }
 
 /// Default group for a fixture kind at a position.
-pub fn auto_group(kind: FixtureKind, y: f32, depth: f32) -> Group {
+pub fn auto_group(kind: FixtureKind, y: f32, depth: f32) -> GroupKind {
     let back = y > depth * 0.45;
     match kind {
-        FixtureKind::Blinder => Group::Blinders,
-        FixtureKind::Strobe => Group::Strobes,
-        FixtureKind::LedBar => Group::Bars,
+        FixtureKind::Blinder => GroupKind::Blinders,
+        FixtureKind::Strobe => GroupKind::Strobes,
+        FixtureKind::LedBar => GroupKind::Bars,
         FixtureKind::Par => {
             if back {
-                Group::BackWash
+                GroupKind::BackWash
             } else {
-                Group::FrontWash
+                GroupKind::FrontWash
             }
         }
         FixtureKind::MovingBeam | FixtureKind::MovingSpot | FixtureKind::MovingWash => {
             if back {
-                Group::HeadsBack
+                GroupKind::HeadsBack
             } else {
-                Group::HeadsFront
+                GroupKind::HeadsFront
             }
         }
-        FixtureKind::Other => Group::Extra,
+        FixtureKind::Other => GroupKind::Extra,
     }
 }

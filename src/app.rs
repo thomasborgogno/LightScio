@@ -176,6 +176,22 @@ pub struct App {
     pub show_faders: bool,
     /// Channels set by hand in the "Canali" panel; they override the show.
     pub manual: engine::Manual,
+    /// Show tab: faders of the DMX channels of the selected scene.
+    pub show_cue_faders: bool,
+    /// "Posizioni" panel (saved moving-head positions) open in the rig tab.
+    pub show_positions: bool,
+    /// Position being edited.
+    pub pos_sel: Option<u32>,
+    /// Height of the point the heads aim at when clicking on the floor (m).
+    pub pos_height: f32,
+    /// Light the heads of the position being edited.
+    pub pos_light: bool,
+    /// Last position preview sent to the DMX thread.
+    pub aim_sent: Option<(Vec<(u32, f32, f32)>, bool)>,
+    /// Fixtures imported by the user (local library, OFL format).
+    pub local_lib: Vec<crate::ofl::OflEntry>,
+    /// OFL files picked for import, waiting for confirmation.
+    pub local_import: Option<Vec<crate::ofl::ImportItem>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -339,6 +355,14 @@ impl App {
             force_close: false,
             show_faders: false,
             manual: Default::default(),
+            show_cue_faders: false,
+            show_positions: false,
+            pos_sel: None,
+            pos_height: 1.2,
+            pos_light: true,
+            aim_sent: None,
+            local_lib: crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default(),
+            local_import: None,
         };
         if let Some(a) = audio {
             app.player.set_buffer(Some(a));
@@ -389,7 +413,7 @@ impl App {
                         .project
                         .fixtures
                         .iter()
-                        .filter(|f| f.group == Group::BackWash)
+                        .filter(|f| f.group == GroupKind::BackWash.idx() as u32)
                         .map(|f| f.id)
                         .collect();
                     app.sel_fixture = app.sel_set.iter().next().copied();
@@ -414,6 +438,18 @@ impl App {
                     if std::env::var("LUCI_FADERS").is_ok() {
                         app.show_faders = true;
                         app.stage_mode = StageMode::Perspective;
+                    }
+                    // optional: LUCI_POSITIONS=1 opens the moving-head positions with one aimed at the singer
+                    if std::env::var("LUCI_POSITIONS").is_ok() {
+                        app.show_positions = true;
+                        app.stage_mode = StageMode::Perspective;
+                        app.sel_set.clear();
+                        app.sel_fixture = None;
+                        let heads: Vec<u32> = app.project.fixtures.iter().filter(|f| f.group == GroupKind::HeadsBack.idx() as u32 || f.group == GroupKind::HeadsFront.idx() as u32).map(|f| f.id).collect();
+                        app.project.positions.push(AimPosition { id: 1, name: ts("Cantante").into(), aims: vec![] });
+                        app.pos_sel = Some(1);
+                        app.sel_set = heads.into_iter().collect();
+                        app.aim_position_at([0.0, 1.0, 1.2]);
                     }
                 }
                 "songs" => app.tab = Tab::Songs,
@@ -454,6 +490,16 @@ impl App {
                 .and_then(|s| s.cues.iter().rposition(|c| c.time <= t))
             {
                 app.sel = Sel::Cue(i);
+            }
+            // optional: LUCI_CUE_FADERS=1 opens the channels of the shown scene, with one set by hand
+            if std::env::var("LUCI_CUE_FADERS").is_ok() {
+                app.show_cue_faders = true;
+                if let (Sel::Cue(i), Some(f)) = (app.sel, app.project.fixtures.first().map(|f| f.id)) {
+                    app.select_fixture(f, false);
+                    if let Some(c) = app.project.songs.first_mut().and_then(|s| s.cues.get_mut(i)) {
+                        c.set_channel(f, 3, Some(255));
+                    }
+                }
             }
         }
         app.push_project();
@@ -784,6 +830,7 @@ impl App {
         let prompt = autoshow::claude_prompt(s, &self.project, &self.catalog);
         let cmd = self.project.settings.claude_command.clone();
         let song_copy = s.clone();
+        let layout = autoshow::Layout::of(&self.project);
         let progress: ProgressHandle = Arc::new(Mutex::new(Progress {
             frac: 0.0,
             msg: ts("Claude Code sta progettando lo show…").into(),
@@ -791,7 +838,7 @@ impl App {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let out = autoshow::run_claude(&cmd, &prompt)
-                .and_then(|text| autoshow::parse_claude(&text, &song_copy));
+                .and_then(|text| autoshow::parse_claude(&text, &song_copy, &layout));
             let _ = tx.send(JobResult::Claude { song, out });
         });
         self.jobs.push(Job {
@@ -842,9 +889,10 @@ impl App {
                                 if let Some(s) = self.project.songs.get_mut(song) {
                                     apply_analysis(s, a);
                                 }
+                                let layout = autoshow::Layout::of(&self.project);
                                 if auto_show {
                                     if let Some(s) = self.project.songs.get_mut(song) {
-                                        let (c, h) = autoshow::generate(s);
+                                        let (c, h) = autoshow::generate(s, &layout);
                                         s.cues = c;
                                         s.hits = h;
                                     }
@@ -1301,6 +1349,9 @@ impl App {
             identify,
         });
         if plain {
+            if let Some((aims, light)) = &self.aim_sent {
+                engine::apply_aims(&self.project, &mut self.states, aims, *light);
+            }
             engine::apply_manual_states(&self.project, &self.catalog, &self.manual, &mut self.states);
         }
     }
@@ -1403,11 +1454,13 @@ impl eframe::App for App {
         }
         self.ui_adapt(ctx);
         self.ui_rig_import(ctx);
+        self.ui_local_import(ctx);
         self.ui_fixture_info(ctx);
         self.ui_prefs(ctx);
         self.poll_update(ctx);
         self.auto_live_tick();
         self.sync_manual(&manual_before);
+        self.sync_aim_preview();
         let busy = self.is_playing() || !self.jobs.is_empty() || self.midi.conn.is_some();
         if busy {
             ctx.request_repaint();
@@ -1470,7 +1523,7 @@ pub fn demo_project() -> (Project, Option<Arc<analysis::AudioBuf>>, Vec<Vec<f32>
         if let Some(a) = out.analysis {
             apply_analysis(&mut song, a);
         }
-        let (c, h) = autoshow::generate(&song);
+        let (c, h) = autoshow::generate(&song, &autoshow::Layout::of(&p));
         song.cues = c;
         song.hits = h;
     }

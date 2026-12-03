@@ -13,22 +13,22 @@ pub struct AdaptState {
     pub source_name: String,
     /// Which songs of the source to import.
     pub songs: Vec<bool>,
-    /// For each group of THIS rig (Group::ALL order): the source group it takes the effects from.
-    pub map: Vec<Option<Group>>,
+    /// For each group id of THIS rig: the source group id it takes the effects from.
+    pub map: Vec<Option<u32>>,
     pub replace_same_name: bool,
     pub error: String,
 }
 
-fn fallback(g: Group) -> &'static [Group] {
+fn fallback(g: GroupKind) -> &'static [GroupKind] {
     match g {
-        Group::FrontWash => &[Group::FrontWash, Group::BackWash, Group::Bars, Group::Extra],
-        Group::BackWash => &[Group::BackWash, Group::FrontWash, Group::Bars, Group::Extra],
-        Group::Blinders => &[Group::Blinders],
-        Group::HeadsFront => &[Group::HeadsFront, Group::HeadsBack],
-        Group::HeadsBack => &[Group::HeadsBack, Group::HeadsFront],
-        Group::Strobes => &[Group::Strobes],
-        Group::Bars => &[Group::Bars, Group::BackWash, Group::FrontWash],
-        Group::Extra => &[Group::Extra, Group::BackWash, Group::FrontWash],
+        GroupKind::FrontWash => &[GroupKind::FrontWash, GroupKind::BackWash, GroupKind::Bars, GroupKind::Extra],
+        GroupKind::BackWash => &[GroupKind::BackWash, GroupKind::FrontWash, GroupKind::Bars, GroupKind::Extra],
+        GroupKind::Blinders => &[GroupKind::Blinders],
+        GroupKind::HeadsFront => &[GroupKind::HeadsFront, GroupKind::HeadsBack],
+        GroupKind::HeadsBack => &[GroupKind::HeadsBack, GroupKind::HeadsFront],
+        GroupKind::Strobes => &[GroupKind::Strobes],
+        GroupKind::Bars => &[GroupKind::Bars, GroupKind::BackWash, GroupKind::FrontWash],
+        GroupKind::Extra => &[GroupKind::Extra, GroupKind::BackWash, GroupKind::FrontWash],
     }
 }
 
@@ -156,7 +156,8 @@ impl App {
         else {
             return;
         };
-        let rig = Rig { stage: self.project.stage.clone(), custom_defs: self.project.custom_defs.clone(), fixtures: self.project.fixtures.clone() };
+        let pr = &self.project;
+        let rig = Rig { stage: pr.stage.clone(), custom_defs: pr.custom_defs.clone(), fixtures: pr.fixtures.clone(), groups: pr.groups.clone(), positions: pr.positions.clone() };
         match serde_json::to_string_pretty(&rig).map_err(|e| e.to_string()).and_then(|txt| std::fs::write(&p, txt).map_err(|e| e.to_string())) {
             Ok(()) => self.status = t(&format!("Setup luci salvato in {}", p.display())),
             Err(e) => self.status = t(&format!("Impossibile salvare il setup: {}", e)),
@@ -169,7 +170,7 @@ impl App {
         let rig = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|text| {
             serde_json::from_str::<Rig>(&text).or_else(|_| {
                 serde_json::from_str::<Project>(&text)
-                    .map(|pr| Rig { stage: pr.stage, custom_defs: pr.custom_defs, fixtures: pr.fixtures })
+                    .map(|pr| Rig { stage: pr.stage, custom_defs: pr.custom_defs, fixtures: pr.fixtures, groups: pr.groups, positions: pr.positions })
                     .map_err(|e| e.to_string())
             })
         });
@@ -196,18 +197,60 @@ impl App {
         }
         let n = r.fixtures.len();
         if replace {
+            // hand-set channels of the scenes stay only on the same light (same id and model)
+            let old: Vec<(u32, String)> = self.project.fixtures.iter().map(|f| (f.id, f.def_id.clone())).collect();
+            let same = |id: u32| r.fixtures.iter().any(|f| f.id == id && old.iter().any(|o| o.0 == id && o.1 == f.def_id));
+            for s in &mut self.project.songs {
+                for c in &mut s.cues {
+                    c.channels.retain(|x| same(x.fixture));
+                }
+            }
             self.project.stage = r.stage;
             self.project.fixtures = r.fixtures;
+            self.project.groups = r.groups;
+            self.project.positions = r.positions;
             self.manual = Default::default();
         } else {
+            // groups: same name and kind -> the existing one, otherwise a new group
+            let mut gmap = std::collections::HashMap::new();
+            for g in &r.groups {
+                let found = self.project.groups.iter().find(|x| x.kind == g.kind && x.label() == g.label()).map(|x| x.id);
+                let id = match found {
+                    Some(id) => id,
+                    None if r.fixtures.iter().any(|f| f.group == g.id) => self.project.add_group(g.name.clone(), g.kind),
+                    None => continue,
+                };
+                gmap.insert(g.id, id);
+            }
             // add after the current ones: new ids, DMX addresses after the last used one
             let addr = self.project.next_address(&self.catalog);
             let first = r.fixtures.iter().map(|f| f.address).min().unwrap_or(1);
+            let mut fmap = std::collections::HashMap::new();
             for mut f in r.fixtures {
-                f.id = self.project.next_id;
+                let id = self.project.next_id;
                 self.project.next_id += 1;
+                fmap.insert(f.id, id);
+                f.id = id;
                 f.address = (addr + (f.address - first)).min(512);
+                f.group = gmap.get(&f.group).copied().unwrap_or_else(|| self.project.ensure_group(GroupKind::Extra));
                 self.project.fixtures.push(f);
+            }
+            for mut pos in r.positions {
+                pos.aims.retain_mut(|a| match fmap.get(&a.fixture) {
+                    Some(id) => {
+                        a.fixture = *id;
+                        true
+                    }
+                    None => false,
+                });
+                match self.project.positions.iter_mut().find(|x| x.name == pos.name) {
+                    // a position with the same name gets the new heads too
+                    Some(x) => x.aims.extend(pos.aims),
+                    None => {
+                        pos.id = self.project.new_position_id();
+                        self.project.positions.push(pos);
+                    }
+                }
             }
         }
         self.project.fix();
@@ -249,13 +292,13 @@ impl App {
             source: None,
             source_name: String::new(),
             songs: vec![],
-            map: vec![None; Group::ALL.len()],
+            map: vec![None; self.project.look_slots()],
             replace_same_name: true,
             error: String::new(),
         });
     }
 
-    fn group_summary(&self, p: &Project, g: Group) -> (usize, String) {
+    fn group_summary(&self, p: &Project, g: u32) -> (usize, String) {
         let m: Vec<&FixtureInstance> = p.fixtures.iter().filter(|f| f.group == g).collect();
         let types: std::collections::BTreeSet<String> =
             m.iter().filter_map(|f| p.def(&self.catalog, &f.def_id)).map(|d| d.kind.label().to_string()).collect();
@@ -280,17 +323,20 @@ impl App {
                     if let Some(p) = rfd::FileDialog::new().add_filter(ts("Show luci"), &["luci", "json"]).pick_file() {
                         match load_project(&p) {
                             Ok(src) => {
-                                let src_groups: Vec<Group> = Group::ALL.iter().copied().filter(|g| src.fixtures.iter().any(|f| f.group == *g)).collect();
-                                st.map = Group::ALL
-                                    .iter()
-                                    .map(|g| {
-                                        if self.project.fixtures.iter().any(|f| f.group == *g) {
-                                            fallback(*g).iter().copied().find(|s| src_groups.contains(s))
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect();
+                                let used = |p: &Project, id: u32| p.fixtures.iter().any(|f| f.group == id);
+                                st.map = vec![None; self.project.look_slots()];
+                                for g in self.project.groups.iter().filter(|g| used(&self.project, g.id)) {
+                                    // a group with the same name and kind, else the kind that fits best
+                                    let pick = src
+                                        .groups
+                                        .iter()
+                                        .find(|s| used(&src, s.id) && s.kind == g.kind && s.label() == g.label())
+                                        .or_else(|| fallback(g.kind).iter().find_map(|k| src.groups.iter().find(|s| used(&src, s.id) && s.kind == *k)))
+                                        .map(|s| s.id);
+                                    if let Some(slot) = st.map.get_mut(g.id as usize) {
+                                        *slot = pick;
+                                    }
+                                }
                                 st.songs = vec![true; src.songs.len()];
                                 st.source_name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                                 st.source = Some(src);
@@ -331,34 +377,39 @@ impl App {
             });
             ui.separator();
             ui.label(RichText::new(ts("3. Da quale gruppo dello show prende gli effetti ogni gruppo di questo progetto")).heading());
-            let src_groups: Vec<(Group, usize, String)> = Group::ALL
+            let src_groups: Vec<(u32, String, usize, String)> = src
+                .groups
                 .iter()
                 .map(|g| {
-                    let (n, t) = self.group_summary(&src, *g);
-                    (*g, n, t)
+                    let (n, t) = self.group_summary(&src, g.id);
+                    (g.id, g.label(), n, t)
                 })
-                .filter(|x| x.1 > 0)
+                .filter(|x| x.2 > 0)
                 .collect();
+            let src_name = |id: u32| src_groups.iter().find(|x| x.0 == id).map(|x| x.1.clone()).unwrap_or_else(|| "?".into());
+            if st.map.len() < self.project.look_slots() {
+                st.map.resize(self.project.look_slots(), None);
+            }
             egui::Grid::new("adapt_map").num_columns(3).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label(RichText::new(ts("Gruppo di questo progetto")).strong());
                 ui.label(RichText::new(ts("Fari")).strong());
                 ui.label(RichText::new(ts("Prende colori, intensità, effetti e movimenti da")).strong());
                 ui.end_row();
-                for g in Group::ALL {
-                    let (n, types) = self.group_summary(&self.project, g);
+                for g in &self.project.groups {
+                    let (n, types) = self.group_summary(&self.project, g.id);
                     if n == 0 {
                         continue;
                     }
                     ui.label(g.label());
                     ui.label(format!("{n} · {types}"));
-                    let cur = &mut st.map[g.idx()];
+                    let cur = &mut st.map[g.id as usize];
                     let txt = match cur {
-                        Some(s) => s.label().to_string(),
+                        Some(s) => src_name(*s),
                         None => ts("— spento —").to_string(),
                     };
-                    egui::ComboBox::from_id_salt(("adapt", g.idx())).width(280.0).selected_text(txt).show_ui(ui, |ui| {
-                        for (og, on, ot) in &src_groups {
-                            ui.selectable_value(cur, Some(*og), format!("{}  ({on} · {ot})", og.label()));
+                    egui::ComboBox::from_id_salt(("adapt", g.id)).width(280.0).selected_text(txt).show_ui(ui, |ui| {
+                        for (og, oname, on, ot) in &src_groups {
+                            ui.selectable_value(cur, Some(*og), format!("{oname}  ({on} · {ot})"));
                         }
                         ui.selectable_value(cur, None, ts("— spento —"));
                     });
@@ -384,15 +435,20 @@ impl App {
                         continue;
                     }
                     let mut song = s.clone();
+                    let slots = self.project.look_slots();
                     for c in &mut song.cues {
-                        c.fix();
-                        let old = c.looks.clone();
-                        for g in Group::ALL {
-                            c.looks[g.idx()] = match st.map[g.idx()] {
-                                Some(srcg) => old[srcg.idx()].clone(),
-                                None => GroupLook { intensity: 0.0, ..GroupLook::default() },
-                            };
+                        let old = std::mem::take(&mut c.looks);
+                        c.looks = vec![GroupLook::default(); slots];
+                        for g in &self.project.groups {
+                            if let Some(Some(srcg)) = st.map.get(g.id as usize) {
+                                if let Some(l) = old.get(*srcg as usize) {
+                                    // positions and hand-set channels belong to the other rig
+                                    c.looks[g.id as usize] = GroupLook { position: None, ..l.clone() };
+                                }
+                            }
                         }
+                        c.channels.clear();
+                        c.fix(slots);
                     }
                     if let Some(j) = self.project.songs.iter().position(|x| x.name == song.name).filter(|_| st.replace_same_name) {
                         song.program = self.project.songs[j].program;

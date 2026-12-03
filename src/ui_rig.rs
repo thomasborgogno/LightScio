@@ -1,4 +1,4 @@
-//! "Fari e palco" tab: fixture catalog (generic, favourites, Open Fixture Library),
+//! "Fari e palco" tab: fixture catalog (generic, favourites, local library, Open Fixture Library),
 //! custom fixtures, patch, placement and multi-selection editing.
 
 use crate::app::*;
@@ -10,6 +10,18 @@ use egui::{vec2, Color32, RichText};
 use std::time::Instant;
 
 const MAX_RESULTS: usize = 200;
+
+/// "Replace with the model picked in the catalog" button, shown when that model
+/// differs from the current one (`current`: the model when all selected share it).
+fn replace_button(ui: &mut egui::Ui, picked: Option<&FixtureDef>, current: Option<&FixtureDef>) -> bool {
+    let Some(p) = picked else { return false };
+    if current == Some(p) {
+        return false;
+    }
+    ui.add(egui::Button::new(t(&format!("🔁 Sostituisci modello con «{}»", p.name))).wrap())
+        .on_hover_text(ts("Usa il modello scelto nel catalogo a sinistra (anche dalla libreria fixture o da quella locale). Lo show resta uguale: i canali impostati a mano nelle scene passano ai canali equivalenti del nuovo modello."))
+        .clicked()
+}
 
 impl App {
     fn all_defs(&self) -> Vec<FixtureDef> {
@@ -32,7 +44,7 @@ impl App {
         self.all_defs().into_iter().find(|d| d.id == self.catalog_pick)
     }
 
-    fn select_fixture(&mut self, id: u32, additive: bool) {
+    pub fn select_fixture(&mut self, id: u32, additive: bool) {
         if additive {
             if !self.sel_set.remove(&id) {
                 self.sel_set.insert(id);
@@ -61,8 +73,9 @@ impl App {
         }
     }
 
-    fn add_fixtures(&mut self, def: FixtureDef, count: u32) {
-        // models coming from favourites / the library are copied into the project
+    /// Models coming from favourites / the library are copied into the project
+    /// (a newer version of a model already there replaces it).
+    fn store_def(&mut self, def: &FixtureDef) {
         if !self.catalog.iter().any(|d| d.id == def.id) {
             if let Some(x) = self.project.custom_defs.iter_mut().find(|d| d.id == def.id) {
                 *x = def.clone();
@@ -70,6 +83,10 @@ impl App {
                 self.project.custom_defs.push(def.clone());
             }
         }
+    }
+
+    fn add_fixtures(&mut self, def: FixtureDef, count: u32) {
+        self.store_def(&def);
         let n = count.max(1) as usize;
         let mut addr = self.project.next_address(&self.catalog);
         let existing = self.project.fixtures.iter().filter(|f| f.def_id == def.id).count();
@@ -78,7 +95,7 @@ impl App {
             let (x, y, z, hanging, aim) = self.place_new(def.kind, k, n);
             let id = self.project.next_id;
             self.project.next_id += 1;
-            let group = auto_group(def.kind, y, self.project.stage.depth);
+            let group = self.project.ensure_group(auto_group(def.kind, y, self.project.stage.depth));
             let short = def.kind.label().split_whitespace().next().unwrap_or(ts("Faro")).to_string();
             self.project.fixtures.push(FixtureInstance {
                 id,
@@ -98,6 +115,40 @@ impl App {
             addr = addr.saturating_add(def.footprint());
         }
         self.status = crate::i18n::t(&format!("Aggiunti {n} × {}", def.name));
+    }
+
+    /// Give fixtures another model (e.g. the complete one just imported): the
+    /// channels set by hand (scenes and "Canali" panel) follow the new channels.
+    fn replace_model(&mut self, ids: &[u32], def: FixtureDef) {
+        // a newer version of a model in the project changes every light using it
+        let changed_in_place = self.project.custom_defs.iter().any(|d| d.id == def.id && *d != def);
+        let old: Vec<(u32, FixtureDef)> = self
+            .project
+            .fixtures
+            .iter()
+            .filter(|f| ids.contains(&f.id) || (changed_in_place && f.def_id == def.id))
+            .filter_map(|f| Some((f.id, self.project.def(&self.catalog, &f.def_id)?.clone())))
+            .collect();
+        self.store_def(&def);
+        for f in self.project.fixtures.iter_mut().filter(|f| ids.contains(&f.id)) {
+            f.def_id = def.id.clone();
+        }
+        self.project.remap_fixture_channels(&old, &def);
+        let values = std::mem::take(&mut self.manual.values);
+        for ((id, ch), v) in values {
+            let to = match old.iter().find(|o| o.0 == id) {
+                Some((_, od)) => channel_map(od, &def).get(ch).copied().flatten(),
+                None => Some(ch),
+            };
+            if let Some(ch) = to {
+                self.manual.values.insert((id, ch), v);
+            }
+        }
+        let mut msg = t(&format!("{} fari ora sono «{}»", ids.len(), def.name));
+        if !self.conflicts().is_empty() {
+            msg.push_str(ts(" — attenzione: alcuni indirizzi DMX ora si sovrappongono (usa «Indirizzi in sequenza» o «Ripatch automatico»)"));
+        }
+        self.status = msg;
     }
 
     fn conflicts(&self) -> Vec<String> {
@@ -140,6 +191,7 @@ impl App {
         };
         let mut pick_def: Option<String> = None;
         let mut pick_ofl: Option<std::path::PathBuf> = None;
+        let mut import_local = false;
         egui::ScrollArea::vertical().max_height(ui.available_height() * 0.5).id_salt("cat_list").auto_shrink([false, false]).show(ui, |ui| {
             let fav_ids: Vec<String> = self.favorites.iter().map(|f| f.id.clone()).collect();
             let favs: Vec<&FixtureDef> = self.favorites.iter().filter(|d| matches(&d.name)).collect();
@@ -161,6 +213,27 @@ impl App {
                     if ui.selectable_label(sel, crate::i18n::t(&format!("{} · {} can.", d.name, d.channels.len()))).clicked() {
                         pick_def = Some(d.id.clone());
                     }
+                }
+            }
+            // fixtures imported by the user: always listed (few of them)
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(ts("📁 Libreria locale")).strong().color(Color32::from_rgb(140, 210, 160)));
+                if ui
+                    .small_button(ts("📥 Importa…"))
+                    .on_hover_text(ts("Importa fixture in formato Open Fixture Library (.json, anche quelle create con l'editor del sito): vengono copiate nella libreria locale del programma"))
+                    .clicked()
+                {
+                    import_local = true;
+                }
+            });
+            let local: Vec<&crate::ofl::OflEntry> = self.local_lib.iter().filter(|e| words.iter().all(|w| e.key.contains(w))).collect();
+            if self.local_lib.is_empty() {
+                ui.label(RichText::new(ts("Nessuna fixture importata.")).size(11.0).color(Color32::GRAY));
+            }
+            for e in local {
+                let sel = self.ofl_pick.as_ref().map(|(p, _)| p == &e.path).unwrap_or(false);
+                if ui.selectable_label(sel, format!("{} — {}  ({})", e.manufacturer, e.model, e.kind)).clicked() {
+                    pick_ofl = Some(e.path.clone());
                 }
             }
             for kind in FixtureKind::ALL {
@@ -209,6 +282,9 @@ impl App {
         }
         if let Some(p) = pick_ofl {
             self.ofl_pick = Some((p, 0));
+        }
+        if import_local {
+            self.pick_local_import();
         }
         ui.separator();
 
@@ -272,6 +348,30 @@ impl App {
                     }
                 }
             });
+            let local = self.ofl_pick.as_ref().map(|p| p.0.clone()).filter(|p| crate::ofl::is_local(p));
+            if let Some(path) = local {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(ts("📁 Dalla libreria locale")).size(11.0).color(Color32::from_rgb(140, 210, 160)));
+                    if ui
+                        .small_button(ts("🗑 Togli dalla libreria locale"))
+                        .on_hover_text(ts("Cancella la fixture importata. I fari già sul palco restano: il loro modello è salvato nel progetto."))
+                        .clicked()
+                    {
+                        match crate::ofl::remove_local(&path) {
+                            Ok(()) => {
+                                self.ofl_cache.remove(&path);
+                                self.ofl_pick = None;
+                                self.local_lib = crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default();
+                                self.status = t(&format!("«{}» tolta dalla libreria locale", d.name));
+                            }
+                            Err(e) => self.status = t(&format!("Impossibile togliere la fixture: {}", e)),
+                        }
+                    }
+                });
+            }
+            if !self.sel_set.is_empty() {
+                ui.label(RichText::new(ts("Per dare questo modello ai fari selezionati sul palco usa «🔁 Sostituisci modello» nel pannello a destra.")).size(10.5).color(Color32::GRAY));
+            }
         }
         ui.separator();
         if ui.button(ts("✏ Nuovo faro personalizzato…")).clicked() {
@@ -348,6 +448,7 @@ impl App {
         self.fixture_panel(ctx);
         self.def_editor(ctx);
         self.faders_panel(ctx);
+        self.positions_panel(ctx);
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -356,6 +457,9 @@ impl App {
                 ui.selectable_value(&mut self.stage_mode, StageMode::Perspective, ts("🎭 Palco 2.5D"));
                 ui.separator();
                 ui.toggle_value(&mut self.show_faders, ts("🎚 Canali")).on_hover_text(ts("Fader dei canali DMX dei fari selezionati, sotto il palco"));
+                if ui.toggle_value(&mut self.show_positions, ts("🎯 Posizioni")).on_hover_text(ts("Posizioni delle teste mobili valide per tutto lo show (es. «Cantante»): si puntano con un clic sul palco 2.5D")).clicked() && self.show_positions {
+                    self.stage_mode = StageMode::Perspective;
+                }
                 ui.separator();
                 let st = &mut self.project.stage;
                 ui.label(ts("Palco"));
@@ -394,30 +498,45 @@ impl App {
                     self.patch_drag = drag;
                 }
                 StageMode::Perspective => {
-                    if let Some(id) = stage::draw_perspective(ui, vec2(avail.x, avail.y - 24.0), &self.project, &self.catalog, &self.states, self.sel_fixture, t) {
-                        let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
-                        self.select_fixture(id, add);
+                    // with a position open, a click on the stage aims the heads there
+                    let editing = self.show_positions && self.pos_sel.and_then(|id| self.project.position(id)).is_some();
+                    let pick = editing.then_some(self.pos_height);
+                    let marks = if editing { self.position_marks() } else { vec![] };
+                    match stage::draw_perspective(ui, vec2(avail.x, avail.y - 24.0), &self.project, &self.catalog, &self.states, self.sel_fixture, t, pick, &marks) {
+                        Some(stage::StageClick::Fixture(id)) => {
+                            let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
+                            self.select_fixture(id, add);
+                        }
+                        Some(stage::StageClick::Point(p)) => self.aim_position_at(p),
+                        None => {}
                     }
                 }
             }
             let hint = match self.stage_mode {
                 StageMode::Patch => crate::patch::summary(&self.project, &self.catalog, &self.patch_drag),
+                StageMode::Perspective if self.show_positions => {
+                    ts("Clic su un faro: selezionalo (Ctrl/Maiusc: aggiungi) · clic sul pavimento o sul fondale: le teste selezionate della posizione puntano lì (se nessuna è selezionata, tutte).").to_string()
+                }
                 _ => ts("Palco visto dall'alto (in basso il pubblico). Ctrl/Maiusc+clic: aggiungi alla selezione · trascina sul vuoto: selezione a riquadro · trascina un faro: sposta tutti i selezionati.").to_string(),
             };
             ui.label(RichText::new(hint).size(11.0).color(Color32::GRAY));
         });
     }
 
-    /// Keep automatic groups in sync with the position (front/back) after moving.
+    /// Keep automatic groups in sync with the position (front/back) after moving:
+    /// only lights still in the default group of their old place change group.
     fn sync_groups(&mut self, before: &[(u32, f32)]) {
         let depth = self.project.stage.depth;
         let cat = self.catalog.clone();
-        let kinds: Vec<Option<FixtureKind>> = self.project.fixtures.iter().map(|f| self.project.def(&cat, &f.def_id).map(|d| d.kind)).collect();
-        for (f, k) in self.project.fixtures.iter_mut().zip(kinds) {
-            if let (Some(k), Some((_, oy))) = (k, before.iter().find(|b| b.0 == f.id)) {
-                if f.group == auto_group(k, *oy, depth) {
-                    f.group = auto_group(k, f.y, depth);
-                }
+        for i in 0..self.project.fixtures.len() {
+            let f = &self.project.fixtures[i];
+            let Some(kind) = self.project.def(&cat, &f.def_id).map(|d| d.kind) else { continue };
+            let Some((_, oy)) = before.iter().find(|b| b.0 == f.id) else { continue };
+            let (was, now) = (auto_group(kind, *oy, depth), auto_group(kind, f.y, depth));
+            let default_of = |p: &Project, k: GroupKind| p.group(k.idx() as u32).filter(|g| g.kind == k && g.name.is_empty()).map(|g| g.id);
+            if was != now && Some(f.group) == default_of(&self.project, was) {
+                let g = self.project.ensure_group(now);
+                self.project.fixtures[i].group = g;
             }
         }
     }
@@ -456,12 +575,12 @@ impl App {
             let order = self.list_order();
             let mut clicked: Option<(u32, bool, bool)> = None;
             egui::ScrollArea::vertical().max_height(ui.available_height() * 0.4).id_salt("fx_list").show(ui, |ui| {
-                for g in Group::ALL {
+                for g in &self.project.groups {
                     let members: Vec<(u32, String, u16, u16)> = self
                         .project
                         .fixtures
                         .iter()
-                        .filter(|f| f.group == g)
+                        .filter(|f| f.group == g.id)
                         .map(|f| {
                             let n = self.project.def(&self.catalog, &f.def_id).map(|d| d.footprint()).unwrap_or(1);
                             (f.id, f.name.clone(), f.address, f.address + n - 1)
@@ -498,6 +617,9 @@ impl App {
                 }
             }
             ui.label(RichText::new(ts("Ctrl+clic: aggiungi/togli · Maiusc+clic: intervallo")).size(10.5).color(Color32::GRAY));
+            egui::CollapsingHeader::new(RichText::new(t(&format!("👥 Gruppi ({})", self.project.groups.len()))).strong())
+                .id_salt("groups_editor")
+                .show(ui, |ui| self.groups_editor(ui));
             ui.separator();
             // drop ids that no longer exist
             let ids: std::collections::BTreeSet<u32> = self.project.fixtures.iter().map(|f| f.id).collect();
@@ -517,17 +639,90 @@ impl App {
         });
     }
 
+    /// Create, rename and delete the groups the show is programmed on.
+    fn groups_editor(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new(ts("Ogni scena dà colori, effetti e movimenti a ogni gruppo. Il tipo dice ai generatori automatici e ai colpi come usarlo: più gruppi possono avere lo stesso tipo (es. «Wash dietro» e «Spot dietro»)."))
+                .size(10.5)
+                .color(Color32::GRAY),
+        );
+        let counts: Vec<usize> = self.project.groups.iter().map(|g| self.project.fixtures.iter().filter(|f| f.group == g.id).count()).collect();
+        let mut remove = None;
+        let mut select = None;
+        egui::Grid::new("groups_grid").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
+            for (g, n) in self.project.groups.iter_mut().zip(&counts) {
+                ui.add(egui::TextEdit::singleline(&mut g.name).hint_text(g.kind.label()).desired_width(130.0));
+                egui::ComboBox::from_id_salt(("gkind", g.id))
+                    .width(130.0)
+                    .selected_text(g.kind.label())
+                    .show_ui(ui, |ui| {
+                        for k in GroupKind::ALL {
+                            ui.selectable_value(&mut g.kind, k, k.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text(ts("Tipo del gruppo: come lo usano i generatori automatici e i colpi"));
+                if ui.small_button(t(&format!("{} fari", n))).on_hover_text(ts("Seleziona i fari del gruppo")).clicked() {
+                    select = Some(g.id);
+                }
+                if ui.add_enabled(*n == 0, egui::Button::new("🗑").small()).on_hover_text(ts("Elimina il gruppo (solo se è vuoto)")).clicked() {
+                    remove = Some(g.id);
+                }
+                ui.end_row();
+            }
+        });
+        let mut add: Option<bool> = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(ts("➕ Nuovo gruppo")).clicked() {
+                add = Some(false);
+            }
+            if ui.add_enabled(!self.sel_set.is_empty(), egui::Button::new(ts("➕ Nuovo gruppo con i selezionati"))).clicked() {
+                add = Some(true);
+            }
+        });
+        if let Some(with_sel) = add {
+            // same kind as the group most of the selected lights are in
+            let mut kinds: Vec<(GroupKind, usize)> = vec![];
+            for f in self.project.fixtures.iter().filter(|f| with_sel && self.sel_set.contains(&f.id)) {
+                let k = self.project.group_kind(f.group);
+                match kinds.iter_mut().find(|x| x.0 == k) {
+                    Some(x) => x.1 += 1,
+                    None => kinds.push((k, 1)),
+                }
+            }
+            let kind = kinds.iter().max_by_key(|x| x.1).map(|x| x.0).unwrap_or(GroupKind::Extra);
+            let n = self.project.groups.len() + 1 - GroupKind::ALL.len().min(self.project.groups.len());
+            let id = self.project.add_group(t(&format!("Nuovo gruppo {}", n)), kind);
+            if with_sel {
+                for f in self.project.fixtures.iter_mut().filter(|f| self.sel_set.contains(&f.id)) {
+                    f.group = id;
+                }
+            }
+            self.status = ts("Gruppo creato: dagli un nome e scegli il tipo. Nelle scene ha i suoi colori, effetti e movimenti.").into();
+        }
+        if let Some(id) = remove {
+            self.project.remove_group(id);
+        }
+        if let Some(id) = select {
+            self.sel_set = self.project.fixtures.iter().filter(|f| f.group == id).map(|f| f.id).collect();
+            self.sel_fixture = self.sel_set.iter().next().copied();
+        }
+    }
+
     fn single_props(&mut self, ui: &mut egui::Ui) {
         let Some(id) = self.sel_fixture else {
             ui.label(ts("Seleziona un faro nella lista o sul palco."));
             return;
         };
         let defs = self.all_defs();
+        let groups: Vec<(u32, String)> = self.project.groups.iter().map(|g| (g.id, g.label())).collect();
+        let picked = self.picked_def();
         let Some(idx) = self.project.fixtures.iter().position(|f| f.id == id) else { return };
         let mut delete = false;
         let mut duplicate = false;
         let mut identify = false;
         let mut show_info = None;
+        let mut new_model: Option<FixtureDef> = None;
         {
             let f = &mut self.project.fixtures[idx];
             let def = defs.iter().find(|d| d.id == f.def_id);
@@ -538,14 +733,17 @@ impl App {
                 ui.label(ts("Modello"));
                 egui::ComboBox::from_id_salt("fx_model").width(200.0).selected_text(def.map(|d| d.name.clone()).unwrap_or_else(|| "?".into())).show_ui(ui, |ui| {
                     for d in &defs {
-                        ui.selectable_value(&mut f.def_id, d.id.clone(), &d.name);
+                        if ui.selectable_label(d.id == f.def_id, &d.name).clicked() && d.id != f.def_id {
+                            new_model = Some(d.clone());
+                        }
                     }
                 });
                 ui.end_row();
                 ui.label(ts("Gruppo"));
-                egui::ComboBox::from_id_salt("fx_group").width(200.0).selected_text(f.group.label()).show_ui(ui, |ui| {
-                    for g in Group::ALL {
-                        ui.selectable_value(&mut f.group, g, g.label());
+                let cur = groups.iter().find(|g| g.0 == f.group).map(|g| g.1.clone()).unwrap_or_else(|| "?".into());
+                egui::ComboBox::from_id_salt("fx_group").width(200.0).selected_text(cur).show_ui(ui, |ui| {
+                    for (gid, name) in &groups {
+                        ui.selectable_value(&mut f.group, *gid, name);
                     }
                 });
                 ui.end_row();
@@ -600,6 +798,12 @@ impl App {
                     delete = true;
                 }
             });
+            if replace_button(ui, picked.as_ref(), def) {
+                new_model = picked.clone();
+            }
+        }
+        if let Some(d) = new_model {
+            self.replace_model(&[id], d);
         }
         if show_info.is_some() {
             self.info_def = show_info;
@@ -641,10 +845,14 @@ impl App {
         let n = ids.len();
         ui.label(RichText::new(crate::i18n::t(&format!("{n} fari selezionati"))).strong().size(15.0));
         ui.label(RichText::new(ts("Ogni modifica qui sotto vale per tutti i fari selezionati.")).size(11.0).color(Color32::GRAY));
+        let picked = self.picked_def();
         let first = self.project.fixtures.iter().find(|f| Some(f.id) == self.sel_fixture || ids.contains(&f.id)).cloned();
         let Some(first) = first else { return };
         let sel: Vec<&FixtureInstance> = self.project.fixtures.iter().filter(|f| ids.contains(&f.id)).collect();
         let same_group = sel.iter().all(|f| f.group == first.group);
+        let same_model = sel.iter().all(|f| f.def_id == first.def_id);
+        let model = if same_model { self.project.def(&self.catalog, &first.def_id).cloned() } else { None };
+        let groups: Vec<(u32, String)> = self.project.groups.iter().map(|g| (g.id, g.label())).collect();
         let mut group = first.group;
         let mut z = first.z;
         let mut hanging = first.hanging;
@@ -653,13 +861,20 @@ impl App {
         let mut y = first.y;
         let (mut ch_group, mut ch_z, mut ch_hang, mut ch_pan, mut ch_tilt, mut ch_y) = (false, false, false, false, false, false);
         egui::Grid::new("multi_props").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+            ui.label(ts("Modello"));
+            ui.label(match &model {
+                Some(d) => d.name.clone(),
+                None => ts("(misto)").to_string(),
+            });
+            ui.end_row();
             ui.label(ts("Gruppo"));
+            let cur = groups.iter().find(|g| g.0 == group).map(|g| g.1.clone()).unwrap_or_default();
             egui::ComboBox::from_id_salt("multi_group")
                 .width(200.0)
-                .selected_text(if same_group { group.label() } else { ts("(misto)") })
+                .selected_text(if same_group { cur } else { ts("(misto)").to_string() })
                 .show_ui(ui, |ui| {
-                    for g in Group::ALL {
-                        if ui.selectable_value(&mut group, g, g.label()).clicked() {
+                    for (gid, name) in &groups {
+                        if ui.selectable_value(&mut group, *gid, name).clicked() {
                             ch_group = true;
                         }
                     }
@@ -702,6 +917,7 @@ impl App {
             dup = ui.button(ts("⧉ Duplica")).clicked();
             del = ui.button(ts("🗑 Elimina")).clicked();
         });
+        let replace = replace_button(ui, picked.as_ref(), model.as_ref());
         let cat = self.catalog.clone();
         let sizes: std::collections::HashMap<u32, u16> = self
             .project
@@ -778,6 +994,9 @@ impl App {
             self.project.fixtures.retain(|f| !ids.contains(&f.id));
             self.sel_set.clear();
             self.sel_fixture = None;
+        } else if let (true, Some(d)) = (replace, picked) {
+            let list: Vec<u32> = ids.iter().copied().collect();
+            self.replace_model(&list, d);
         }
     }
 
@@ -904,6 +1123,11 @@ impl App {
                     d.id.push('x');
                 }
             }
+            // channels set by hand in the scenes follow the edited channel list
+            if let Some(old) = self.project.custom_defs.iter().find(|x| x.id == d.id).cloned() {
+                let olds: Vec<(u32, FixtureDef)> = self.project.fixtures.iter().filter(|f| f.def_id == d.id).map(|f| (f.id, old.clone())).collect();
+                self.project.remap_fixture_channels(&olds, &d);
+            }
             if let Some(x) = self.project.custom_defs.iter_mut().find(|x| x.id == d.id) {
                 *x = d.clone();
             } else {
@@ -919,6 +1143,97 @@ impl App {
         }
         if open && !cancel {
             self.edit_def = Some(d);
+        }
+    }
+}
+
+impl App {
+    /// Choose OFL fixture files to copy into the local library.
+    pub fn pick_local_import(&mut self) {
+        let Some(files) = rfd::FileDialog::new().add_filter(ts("Fixture Open Fixture Library"), &["json"]).pick_files() else { return };
+        let items: Vec<crate::ofl::ImportItem> = files.iter().flat_map(|p| crate::ofl::read_import(p)).collect();
+        if !items.is_empty() {
+            self.local_import = Some(items);
+        }
+    }
+
+    /// Confirm the import: manufacturer of each fixture, what is not valid.
+    pub fn ui_local_import(&mut self, ctx: &egui::Context) {
+        let Some(mut items) = self.local_import.take() else { return };
+        let mut open = true;
+        let mut go = false;
+        let mut cancel = false;
+        egui::Window::new(ts("Importa fixture nella libreria locale")).open(&mut open).default_width(620.0).collapsible(false).show(ctx, |ui| {
+            ui.label(ts("Le fixture vengono copiate nella libreria locale del programma e restano disponibili in tutti i progetti, nel catalogo sotto «📁 Libreria locale»."));
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                egui::Grid::new("local_import").num_columns(4).striped(true).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label("");
+                    ui.label(RichText::new(ts("Faro")).strong());
+                    ui.label(RichText::new(ts("Marca")).strong());
+                    ui.label(RichText::new(ts("Esito")).strong());
+                    ui.end_row();
+                    for it in items.iter_mut() {
+                        ui.add_enabled(it.check.is_ok(), egui::Checkbox::without_text(&mut it.import));
+                        ui.label(&it.name).on_hover_text(&it.source);
+                        if it.check.is_ok() {
+                            ui.add(egui::TextEdit::singleline(&mut it.manufacturer).hint_text(ts("marca")).desired_width(150.0));
+                        } else {
+                            ui.label("");
+                        }
+                        match &it.check {
+                            Ok(n) => {
+                                let again = crate::ofl::local_file(it).map(|p| p.is_file()).unwrap_or(false);
+                                let mut txt = t(&format!("{} modi DMX", n));
+                                if again {
+                                    txt.push_str(ts(" · sostituisce quella già importata"));
+                                }
+                                ui.label(RichText::new(txt).color(Color32::from_rgb(120, 220, 140)));
+                            }
+                            Err(e) => {
+                                ui.label(RichText::new(t(e)).color(Color32::from_rgb(255, 140, 80)));
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.separator();
+            let n = items.iter().filter(|x| x.import && x.check.is_ok()).count();
+            ui.horizontal(|ui| {
+                go = ui.add_enabled(n > 0, egui::Button::new(RichText::new(t(&format!("📥 Importa {} fixture", n))).strong())).clicked();
+                cancel = ui.button(ts("Annulla")).clicked();
+            });
+        });
+        if go {
+            let mut done = 0;
+            let mut errors = vec![];
+            let mut last = None;
+            for it in items.iter().filter(|x| x.import && x.check.is_ok()) {
+                match crate::ofl::import_local(it) {
+                    Ok(p) => {
+                        self.ofl_cache.remove(&p);
+                        last = Some(p);
+                        done += 1;
+                    }
+                    Err(e) => errors.push(format!("{}: {}", it.name, e)),
+                }
+            }
+            self.local_lib = crate::ofl::local_dir().map(|d| crate::ofl::scan(&d)).unwrap_or_default();
+            if let Some(p) = last {
+                // ready in the catalog: add it to the stage or give it to the selected lights
+                self.ofl_pick = Some((p, 0));
+                self.search.clear();
+            }
+            self.status = if errors.is_empty() {
+                t(&format!("Importate {} fixture nella libreria locale: scegline una nel catalogo per aggiungerla al palco o per sostituire il modello dei fari selezionati.", done))
+            } else {
+                t(&format!("Importate {} fixture; errori: {}", done, errors.join("; ")))
+            };
+            return;
+        }
+        if open && !cancel {
+            self.local_import = Some(items);
         }
     }
 }

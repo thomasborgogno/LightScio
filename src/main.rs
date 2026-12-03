@@ -23,6 +23,7 @@ mod ui_convert;
 mod ui_faders;
 mod ui_fixture_info;
 mod ui_live;
+mod ui_positions;
 mod ui_rig;
 mod ui_show;
 mod ui_songs;

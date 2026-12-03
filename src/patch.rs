@@ -21,22 +21,22 @@ pub struct PatchDrag {
 struct Block {
     id: u32,
     name: String,
-    group: Group,
+    group: GroupKind,
     /// 0-based first channel
     start: i32,
     len: i32,
 }
 
-fn group_color(g: Group) -> Color32 {
+fn group_color(g: GroupKind) -> Color32 {
     match g {
-        Group::FrontWash => Color32::from_rgb(70, 130, 200),
-        Group::BackWash => Color32::from_rgb(160, 80, 190),
-        Group::Blinders => Color32::from_rgb(220, 160, 60),
-        Group::HeadsFront => Color32::from_rgb(60, 170, 120),
-        Group::HeadsBack => Color32::from_rgb(40, 140, 150),
-        Group::Strobes => Color32::from_rgb(190, 190, 210),
-        Group::Bars => Color32::from_rgb(210, 100, 120),
-        Group::Extra => Color32::from_rgb(130, 130, 130),
+        GroupKind::FrontWash => Color32::from_rgb(70, 130, 200),
+        GroupKind::BackWash => Color32::from_rgb(160, 80, 190),
+        GroupKind::Blinders => Color32::from_rgb(220, 160, 60),
+        GroupKind::HeadsFront => Color32::from_rgb(60, 170, 120),
+        GroupKind::HeadsBack => Color32::from_rgb(40, 140, 150),
+        GroupKind::Strobes => Color32::from_rgb(190, 190, 210),
+        GroupKind::Bars => Color32::from_rgb(210, 100, 120),
+        GroupKind::Extra => Color32::from_rgb(130, 130, 130),
     }
 }
 
@@ -75,7 +75,7 @@ pub fn draw_patch(
         .map(|f| Block {
             id: f.id,
             name: f.name.clone(),
-            group: f.group,
+            group: project.group_kind(f.group),
             start: f.address as i32 - 1,
             len: project.def(catalog, &f.def_id).map(|d| d.footprint()).unwrap_or(1) as i32,
         })

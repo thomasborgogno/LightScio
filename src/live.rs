@@ -90,6 +90,8 @@ pub struct Shared {
     pub test_channels: Option<Vec<(usize, u8)>>,
     /// Channels set by hand in the "Canali" panel (override the show).
     pub manual: crate::engine::Manual,
+    /// Moving heads shown at a saved position being edited: (fixture id, pan, tilt), lit.
+    pub aim_preview: Option<(Vec<(u32, f32, f32)>, bool)>,
     /// Master intensity received by MIDI CC7, picked up by the window.
     pub pending_master: Option<f32>,
 }
@@ -114,6 +116,7 @@ impl Shared {
             last_midi: None,
             test_channels: None,
             manual: Default::default(),
+            aim_preview: None,
             pending_master: None,
         }))
     }

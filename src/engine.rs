@@ -53,8 +53,8 @@ fn last_before(v: &[f64], t: f64) -> Option<f64> {
 /// Order of each fixture inside its group (left to right) and the group size.
 pub fn group_positions(p: &Project) -> Vec<(usize, usize)> {
     let mut out = vec![(0usize, 1usize); p.fixtures.len()];
-    for g in Group::ALL {
-        let mut idx: Vec<usize> = (0..p.fixtures.len()).filter(|&i| p.fixtures[i].group == g).collect();
+    for g in &p.groups {
+        let mut idx: Vec<usize> = (0..p.fixtures.len()).filter(|&i| p.fixtures[i].group == g.id).collect();
         idx.sort_by(|a, b| p.fixtures[*a].x.total_cmp(&p.fixtures[*b].x));
         let n = idx.len();
         for (k, i) in idx.into_iter().enumerate() {
@@ -87,6 +87,7 @@ fn look_state(
     beat: f64,
     t: f64,
     ana: Option<&Analysis>,
+    aim: Option<&Aim>,
 ) -> FxState {
     let nf = n.max(1) as f64;
     let rate = look.rate.max(0.125) as f64;
@@ -148,7 +149,8 @@ fn look_state(
         let w = (ph * std::f64::consts::TAU) as f32;
         let side = if nf > 1.0 { k as f32 / (nf as f32 - 1.0) * 2.0 - 1.0 } else { 0.0 };
         let k = kp;
-        let (bp, bt) = (inst.aim_pan, look.tilt);
+        // a saved position replaces the rest pan and the tilt of the look
+        let (bp, bt) = aim.map(|a| (a.pan, a.tilt)).unwrap_or((inst.aim_pan, look.tilt));
         let (p, tl) = match look.movement {
             Movement::Still => (bp, bt),
             Movement::Circle => (bp + 40.0 * s * w.sin(), bt + 22.0 * s * w.cos()),
@@ -202,10 +204,40 @@ fn overlay(s: &mut FxState, col: [f32; 3], env: f32) {
     }
 }
 
+/// What the show gives at one instant.
+pub struct Frame {
+    pub states: Vec<FxState>,
+    /// Channels set by hand in the current scene, written as they are over the
+    /// states (the states already show them, as well as they can).
+    pub exact: Manual,
+}
+
 pub fn render(inp: &RenderInput) -> Vec<FxState> {
+    render_frame(inp).states
+}
+
+/// Kinds of channel `read_dmx` turns into the fixture state, so they fade
+/// and mix with the hits; the others exist only as DMX values.
+fn in_state(k: ChannelKind) -> bool {
+    use ChannelKind as K;
+    matches!(k, K::Dimmer | K::Red | K::Green | K::Blue | K::White | K::Amber | K::Pan | K::PanFine | K::Tilt | K::TiltFine | K::Shutter | K::Strobe | K::ColorWheel)
+}
+
+/// Kinds that give light or colour: during a hit they follow the hit.
+fn is_light(k: ChannelKind) -> bool {
+    use ChannelKind as K;
+    matches!(k, K::Dimmer | K::Red | K::Green | K::Blue | K::White | K::Amber | K::Uv | K::Shutter | K::Strobe | K::ColorWheel)
+}
+
+pub fn cue_manual(cue: &Cue) -> Manual {
+    Manual { values: cue.channels.iter().map(|c| ((c.fixture, c.ch as usize), c.value)).collect(), flash: Default::default() }
+}
+
+pub fn render_frame(inp: &RenderInput) -> Frame {
     let p = inp.project;
     let pos = group_positions(p);
     let mut out = vec![FxState::default(); p.fixtures.len()];
+    let mut exact = Manual::default();
     for (i, f) in p.fixtures.iter().enumerate() {
         out[i].pan = f.aim_pan;
         out[i].tilt = f.aim_tilt;
@@ -218,39 +250,71 @@ pub fn render(inp: &RenderInput) -> Vec<FxState> {
                 out[i].rgb = [1.0, 1.0, 1.0];
             }
         }
-        return out;
+        return Frame { states: out, exact };
     }
-    let Some(song) = inp.song else { return out };
+    let Some(song) = inp.song else { return Frame { states: out, exact } };
     if inp.blackout {
-        return out;
+        return Frame { states: out, exact };
     }
     let t = inp.t;
     let ana = song.analysis.as_ref();
     let beat = ana.map(|a| a.beat_at(t)).unwrap_or(t * 2.0);
+    // (kind of channel, the fixture has a dimmer) of a hand-set channel
+    let chan_info = |id: u32, ch: usize| -> Option<(ChannelKind, bool)> {
+        let f = p.fixtures.iter().find(|f| f.id == id)?;
+        let d = p.def(inp.catalog, &f.def_id)?;
+        Some((d.channels.get(ch)?.kind, d.has(ChannelKind::Dimmer)))
+    };
     let ci = song.cues.partition_point(|c| c.time <= t);
     if ci > 0 {
         let cue = &song.cues[ci - 1];
+        let off = GroupLook::default();
         let compute = |cue: &Cue| -> Vec<FxState> {
-            p.fixtures
+            let mut v: Vec<FxState> = p
+                .fixtures
                 .iter()
                 .enumerate()
                 .map(|(i, f)| {
-                    let look = &cue.looks[f.group.idx().min(cue.looks.len().saturating_sub(1))];
+                    let look = cue.looks.get(f.group as usize).unwrap_or(&off);
                     let def = p.def(inp.catalog, &f.def_id);
-                    look_state(look, def, f, pos[i].0, pos[i].1, beat, t, ana)
+                    let aim = look.position.and_then(|id| p.position(id)).and_then(|x| x.aim(f.id));
+                    look_state(look, def, f, pos[i].0, pos[i].1, beat, t, ana, aim)
                 })
-                .collect()
+                .collect();
+            // the hand-set channels of the scene, as far as the state can show them
+            if !cue.channels.is_empty() {
+                apply_manual_states(p, inp.catalog, &cue_manual(cue), &mut v);
+            }
+            v
         };
         let cur = compute(cue);
         let fade_k = if cue.fade > 0.0 { ((t - cue.time) / cue.fade).clamp(0.0, 1.0) as f32 } else { 1.0 };
+        let prev_cue = if ci >= 2 { Some(&song.cues[ci - 2]) } else { None };
         out = if fade_k < 1.0 {
-            let prev = if ci >= 2 { compute(&song.cues[ci - 2]) } else { out.clone() };
+            let prev = prev_cue.map(compute).unwrap_or_else(|| out.clone());
             prev.iter().zip(&cur).map(|(a, b)| FxState::lerp(a, b, fade_k)).collect()
         } else {
             cur
         };
+        // exact values: once the fade is over (gobos, prisms… switch half way)
+        for c in &cue.channels {
+            if let Some((k, _)) = chan_info(c.fixture, c.ch as usize) {
+                if fade_k >= 1.0 || (!in_state(k) && fade_k >= 0.5) {
+                    exact.values.insert((c.fixture, c.ch as usize), c.value);
+                }
+            }
+        }
+        if fade_k < 0.5 {
+            for c in prev_cue.map(|c| c.channels.as_slice()).unwrap_or(&[]) {
+                if chan_info(c.fixture, c.ch as usize).map(|x| !in_state(x.0)).unwrap_or(false) {
+                    exact.values.insert((c.fixture, c.ch as usize), c.value);
+                }
+            }
+        }
     }
-    // hits: blackouts first, then flashes
+    // hits: blackouts first, then flashes. `hit` marks the lights a hit is changing.
+    let kinds: Vec<GroupKind> = p.fixtures.iter().map(|f| p.group_kind(f.group)).collect();
+    let mut hit = vec![false; out.len()];
     let start = song.hits.partition_point(|h| h.time < t - 6.0);
     for h in &song.hits[start..] {
         if h.time > t {
@@ -261,6 +325,7 @@ pub fn render(inp: &RenderInput) -> Vec<FxState> {
                 s.dim = 0.0;
                 s.strobe = 0.0;
             }
+            hit.iter_mut().for_each(|x| *x = true);
         }
     }
     for h in &song.hits[start..] {
@@ -276,10 +341,11 @@ pub fn render(inp: &RenderInput) -> Vec<FxState> {
         }
         match h.kind {
             HitKind::Blinder => {
-                let has_blinders = p.fixtures.iter().any(|f| f.group == Group::Blinders);
-                for (i, f) in p.fixtures.iter().enumerate() {
-                    if f.group == Group::Blinders || (!has_blinders && f.group == Group::BackWash) {
+                let has_blinders = kinds.contains(&GroupKind::Blinders);
+                for (i, k) in kinds.iter().enumerate() {
+                    if *k == GroupKind::Blinders || (!has_blinders && *k == GroupKind::BackWash) {
                         overlay(&mut out[i], [1.0, 0.82, 0.55], env);
+                        hit[i] = true;
                     }
                 }
             }
@@ -287,15 +353,17 @@ pub fn render(inp: &RenderInput) -> Vec<FxState> {
                 for s in out.iter_mut() {
                     overlay(s, [1.0, 1.0, 1.0], env);
                 }
+                hit.iter_mut().for_each(|x| *x = true);
             }
             HitKind::Strobe => {
                 if dt < h.duration {
-                    let has = p.fixtures.iter().any(|f| f.group == Group::Strobes);
-                    for (i, f) in p.fixtures.iter().enumerate() {
-                        if f.group == Group::Strobes || (!has && matches!(f.group, Group::BackWash | Group::FrontWash)) {
+                    let has = kinds.contains(&GroupKind::Strobes);
+                    for (i, k) in kinds.iter().enumerate() {
+                        if *k == GroupKind::Strobes || (!has && matches!(k, GroupKind::BackWash | GroupKind::FrontWash)) {
                             out[i].dim = 1.0;
                             out[i].strobe = 1.0;
                             out[i].rgb = [1.0, 1.0, 1.0];
+                            hit[i] = true;
                         }
                     }
                 }
@@ -303,11 +371,52 @@ pub fn render(inp: &RenderInput) -> Vec<FxState> {
             HitKind::Blackout => {}
         }
     }
+    // the hits win over the light and colour channels set by hand
+    if hit.iter().any(|x| *x) {
+        exact.values.retain(|(id, ch), _| {
+            let i = p.fixtures.iter().position(|f| f.id == *id);
+            let light = chan_info(*id, *ch).map(|x| is_light(x.0)).unwrap_or(false);
+            !(light && i.map(|i| hit[i]).unwrap_or(false))
+        });
+    }
     let master = p.settings.master.clamp(0.0, 1.0);
     for s in &mut out {
         s.dim = (s.dim * master).clamp(0.0, 1.0);
     }
-    out
+    if master < 1.0 {
+        use ChannelKind as K;
+        for ((id, ch), v) in exact.values.iter_mut() {
+            if let Some((k, has_dimmer)) = chan_info(*id, *ch) {
+                if k == K::Dimmer || (!has_dimmer && matches!(k, K::Red | K::Green | K::Blue | K::White | K::Amber | K::Uv)) {
+                    *v = (*v as f32 * master).round() as u8;
+                }
+            }
+        }
+    }
+    Frame { states: out, exact }
+}
+
+/// DMX universe of a frame: the states, then the scene's hand-set channels.
+pub fn frame_universe(p: &Project, catalog: &[FixtureDef], frame: &Frame) -> [u8; 512] {
+    let mut u = universe(p, catalog, &frame.states);
+    apply_manual(p, catalog, &frame.exact, &mut u);
+    u
+}
+
+/// Moving heads shown at a saved position while it is being edited:
+/// (fixture id, pan, tilt). With `light` they are also lit in white.
+pub fn apply_aims(p: &Project, states: &mut [FxState], aims: &[(u32, f32, f32)], light: bool) {
+    for (f, st) in p.fixtures.iter().zip(states.iter_mut()) {
+        if let Some(a) = aims.iter().find(|a| a.0 == f.id) {
+            st.pan = a.1;
+            st.tilt = a.2;
+            if light {
+                st.dim = 1.0;
+                st.rgb = [1.0, 1.0, 1.0];
+                st.strobe = 0.0;
+            }
+        }
+    }
 }
 
 /// Write a fixture's state into the DMX universe.
@@ -546,7 +655,7 @@ mod tests {
                 y: 0.0,
                 z: 0.0,
                 hanging: false,
-                group: Group::FrontWash,
+                group: 0,
                 aim_pan: 0.0,
                 aim_tilt: 0.0,
             });
@@ -584,5 +693,113 @@ mod tests {
         m.values.insert((1, 4), 255); // strobe channel
         apply_manual_states(&p, &cat, &m, &mut states);
         assert_eq!(states[0].strobe, 1.0);
+    }
+
+    /// One song with one scene: front wash (group 0) red at full.
+    fn song_with_scene() -> Song {
+        let mut s = Song::new("t", 0);
+        let mut c = Cue::blank(0.0, "a");
+        c.fade = 0.0;
+        c.looks[0] = GroupLook { intensity: 1.0, colors: vec![[255, 0, 0]], ..GroupLook::default() };
+        s.cues.push(c);
+        s
+    }
+
+    fn frame_at(p: &Project, cat: &[FixtureDef], s: &Song, t: f64) -> [u8; 512] {
+        let f = render_frame(&RenderInput { project: p, catalog: cat, song: Some(s), t, blackout: false, identify: None });
+        frame_universe(p, cat, &f)
+    }
+
+    #[test]
+    fn scene_channels_win_over_the_look_but_not_over_hits() {
+        let (p, cat) = rig();
+        let mut s = song_with_scene();
+        // light 1: blue set by hand, dimmer at half; light 2 follows the look
+        s.cues[0].set_channel(1, 3, Some(200));
+        s.cues[0].set_channel(1, 0, Some(128));
+        s.cues[0].set_channel(1, 6, Some(77)); // "Altro" channel: only a DMX value
+        let u = frame_at(&p, &cat, &s, 1.0);
+        assert_eq!(&u[0..4], &[128, 255, 0, 200]);
+        assert_eq!(u[6], 77);
+        assert_eq!(&u[7..11], &[255, 255, 0, 0]);
+        // a blackout hit darkens the hand-set dimmer too, the other channels stay
+        s.hits.push(Hit { time: 2.0, kind: HitKind::Blackout, duration: 1.0 });
+        let u = frame_at(&p, &cat, &s, 2.5);
+        assert_eq!(u[0], 0);
+        assert_eq!(u[6], 77);
+        assert_eq!(u[7], 0);
+    }
+
+    #[test]
+    fn scene_channels_follow_the_address() {
+        let (mut p, cat) = rig();
+        let mut s = song_with_scene();
+        s.cues[0].set_channel(1, 3, Some(200));
+        p.fixtures[0].address = 101;
+        let u = frame_at(&p, &cat, &s, 1.0);
+        assert_eq!(u[103], 200);
+        assert_eq!(u[3], 0);
+    }
+
+    #[test]
+    fn looks_follow_custom_groups_and_positions() {
+        let (mut p, cat) = rig();
+        // light 2 goes to a new group of the same kind, which stays dark
+        let g = p.add_group("Wash 2".into(), GroupKind::FrontWash);
+        p.fixtures[1].group = g;
+        let s = song_with_scene();
+        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None });
+        assert_eq!(st[0].dim, 1.0);
+        assert_eq!(st[1].dim, 0.0);
+        // a moving head recalls a saved position
+        p.fixtures[1].def_id = "head-spot-11".into();
+        p.positions.push(AimPosition { id: 7, name: "Cantante".into(), aims: vec![Aim { fixture: 2, pan: 30.0, tilt: 50.0, target: None }] });
+        let mut s = song_with_scene();
+        let slots = p.look_slots();
+        s.cues[0].fix(slots);
+        s.cues[0].looks[g as usize] = GroupLook { intensity: 1.0, position: Some(7), ..GroupLook::default() };
+        let st = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None });
+        assert_eq!((st[1].pan, st[1].tilt), (30.0, 50.0));
+    }
+
+    #[test]
+    fn old_files_keep_their_groups() {
+        let json = r#"{"id":3,"def_id":"par-rgb-7","name":"x","address":1,"x":0,"y":0,"z":0,"hanging":false,"group":"HeadsBack"}"#;
+        let f: FixtureInstance = serde_json::from_str(json).unwrap();
+        assert_eq!(f.group, GroupKind::HeadsBack.idx() as u32);
+        let back: FixtureInstance = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+        assert_eq!(back.group, f.group);
+        let p: Project = serde_json::from_str(r#"{"name":"x","stage":{"width":10,"depth":6,"truss_front":4,"truss_back":5},"custom_defs":[],"fixtures":[],"songs":[]}"#).unwrap();
+        assert_eq!(p.groups.len(), GroupKind::ALL.len());
+        assert!(p.positions.is_empty());
+    }
+
+    #[test]
+    fn channels_move_to_the_new_model() {
+        let cat = crate::catalog::builtin();
+        let def = |id: &str| cat.iter().find(|d| d.id == id).unwrap().clone();
+        // 7-channel PAR -> 8-channel RGBW PAR: dimmer and colours keep their meaning
+        let (a, b) = (def("par-rgb-7"), def("par-rgbw-8"));
+        let map = channel_map(&a, &b);
+        for (i, m) in map.iter().enumerate() {
+            if let Some(j) = m {
+                assert_eq!(a.channels[i].kind, b.channels[*j].kind);
+            }
+        }
+        let idx = |d: &FixtureDef, k: ChannelKind| d.channels.iter().position(|c| c.kind == k);
+        assert_eq!(map[idx(&a, ChannelKind::Blue).unwrap()], idx(&b, ChannelKind::Blue));
+        let mut p = Project::default();
+        let mut s = Song::new("t", 0);
+        let mut c = Cue::blank(0.0, "a");
+        c.set_channel(1, idx(&a, ChannelKind::Blue).unwrap(), Some(9));
+        c.set_channel(1, 6, Some(5)); // "Velocità programmi": same name in the new model
+        c.set_channel(1, 5, Some(4)); // "Modalità" (fixed value): moves by name too
+        s.cues.push(c);
+        p.songs.push(s);
+        p.remap_fixture_channels(&[(1, a.clone())], &b);
+        let ch = &p.songs[0].cues[0].channels;
+        assert_eq!(ch.len(), 3);
+        assert_eq!((ch[1].ch, ch[2].ch), (7, 6));
+        assert_eq!(ch[0].ch as usize, idx(&b, ChannelKind::Blue).unwrap());
     }
 }

@@ -84,7 +84,7 @@ pub fn spawn(shared: SharedHandle) {
             let mut retry_at = Instant::now();
             loop {
                 let frame_start = Instant::now();
-                let (project, t, song_idx, blackout, identify, want, proto, fps, test, manual) = {
+                let (project, t, song_idx, blackout, identify, want, proto, fps, test, manual, aims) = {
                     let mut s = match shared.lock() {
                         Ok(s) => s,
                         Err(_) => return,
@@ -108,12 +108,13 @@ pub fn spawn(shared: SharedHandle) {
                         s.dmx.fps.clamp(10, 44),
                         s.test_channels.clone(),
                         s.manual.clone(),
+                        s.aim_preview.clone(),
                     )
                 };
                 let song = project.songs.get(song_idx);
                 // blackout and "identify" win over the hand-set channels
                 let plain = !blackout && identify.is_none();
-                let states = engine::render(&engine::RenderInput {
+                let mut frame = engine::render_frame(&engine::RenderInput {
                     project: &project,
                     catalog: &catalog,
                     song,
@@ -121,7 +122,12 @@ pub fn spawn(shared: SharedHandle) {
                     blackout,
                     identify,
                 });
-                let mut uni = engine::universe(&project, &catalog, &states);
+                if let (true, Some((aims, light))) = (plain, &aims) {
+                    engine::apply_aims(&project, &mut frame.states, aims, *light);
+                    // the position being edited wins over the scene's hand-set pan/tilt
+                    frame.exact.values.retain(|(id, _), _| !aims.iter().any(|a| a.0 == *id));
+                }
+                let mut uni = engine::frame_universe(&project, &catalog, &frame);
                 if plain {
                     engine::apply_manual(&project, &catalog, &manual, &mut uni);
                 }

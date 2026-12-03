@@ -14,6 +14,31 @@ pub fn beam_dir(st: &FxState, hanging: bool) -> [f32; 3] {
     [t.sin() * p.sin(), -t.sin() * p.cos(), z]
 }
 
+/// Pan and tilt that point a fixture at a point on stage (inverse of `beam_dir`).
+/// Of the two equivalent answers, the one with the pan nearer to its rest pan.
+pub fn aim_at(f: &FixtureInstance, target: [f32; 3]) -> (f32, f32) {
+    let v = [target[0] - f.x, target[1] - f.y, target[2] - f.z];
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-4);
+    let up = if f.hanging { -v[2] / len } else { v[2] / len };
+    let tilt = up.clamp(-1.0, 1.0).acos().to_degrees();
+    let pan = v[0].atan2(-v[1]).to_degrees();
+    let wrap = |a: f32| (a + 180.0).rem_euclid(360.0) - 180.0;
+    let alt = (wrap(pan + 180.0), -tilt);
+    let off = |p: f32| wrap(p - f.aim_pan).abs();
+    if off(alt.0) < off(pan) {
+        alt
+    } else {
+        (pan, tilt)
+    }
+}
+
+/// What was clicked on the 2.5D stage.
+pub enum StageClick {
+    Fixture(u32),
+    /// A point to aim at: (x, depth, height).
+    Point([f32; 3]),
+}
+
 struct Cam {
     cx: f32,
     horizon: f32,
@@ -68,7 +93,10 @@ pub fn visible_dim(st: &FxState, time: f64) -> f32 {
     }
 }
 
-/// Draw the 2.5D stage. Returns the id of a clicked fixture.
+/// Draw the 2.5D stage. Returns what was clicked: a fixture, or — with
+/// `pick` (height of the aimed point above the floor) — a point on stage.
+/// `marks` are aimed points to show.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_perspective(
     ui: &mut egui::Ui,
     size: egui::Vec2,
@@ -77,7 +105,9 @@ pub fn draw_perspective(
     states: &[FxState],
     selected: Option<u32>,
     time: f64,
-) -> Option<u32> {
+    pick: Option<f32>,
+    marks: &[[f32; 3]],
+) -> Option<StageClick> {
     let (resp, painter) = ui.allocate_painter(size, Sense::click());
     let rect = resp.rect;
     let st = &project.stage;
@@ -132,7 +162,7 @@ pub fn draw_perspective(
         let mut c = [0.0f32; 3];
         let mut n = 0.0;
         for (f, s) in project.fixtures.iter().zip(states) {
-            if f.group == Group::FrontWash {
+            if project.group_kind(f.group) == GroupKind::FrontWash {
                 let v = visible_dim(s, time);
                 for i in 0..3 {
                     c[i] += s.rgb[i] * v;
@@ -256,6 +286,7 @@ pub fn draw_perspective(
     let mut clicked = None;
     let pointer = resp.interact_pointer_pos();
     let mut best_d = f32::MAX;
+    let mut near_fixture = false;
     for &i in &order {
         let f = &project.fixtures[i];
         let s = states.get(i).copied().unwrap_or_default();
@@ -318,6 +349,7 @@ pub fn draw_perspective(
         }
         if let Some(h) = resp.hover_pos() {
             if h.distance(p) < (0.35 * sc).max(8.0) {
+                near_fixture = true;
                 painter.text(p + vec2(0.0, 0.45 * sc), egui::Align2::CENTER_TOP, &f.name, egui::FontId::proportional(11.0), Color32::WHITE);
             }
         }
@@ -329,10 +361,41 @@ pub fn draw_perspective(
         egui::FontId::proportional(11.0),
         Color32::from_rgb(110, 110, 125),
     );
-    if resp.clicked() {
-        clicked
-    } else {
-        None
+    // aimed points: a ring on the floor and a cross at the aimed height
+    let mark = Color32::from_rgb(255, 220, 60);
+    for m in marks {
+        let floor = cam.p(m[0], m[1], 0.0);
+        let at = cam.p(m[0], m[1], m[2]);
+        let sc = cam.scale_at(m[1]);
+        painter.add(Shape::ellipse_stroke(floor, vec2(0.3 * sc, 0.09 * sc), Stroke::new(1.5_f32, mark)));
+        painter.line_segment([floor, at], Stroke::new(1.0_f32, mark.gamma_multiply(0.6)));
+        let r = (0.12 * sc).max(5.0);
+        painter.line_segment([at - vec2(r, 0.0), at + vec2(r, 0.0)], Stroke::new(2.0_f32, mark));
+        painter.line_segment([at - vec2(0.0, r), at + vec2(0.0, r)], Stroke::new(2.0_f32, mark));
+    }
+    // a point on the floor (at the asked height), or on the back wall above it
+    let to_point = |sp: Pos2, h: f32| -> [f32; 3] {
+        let x_at = |y: f32| (sp.x - cam.cx) / cam.scale_at(y);
+        if sp.y > cam.horizon + 1.0 {
+            let y = cam.f * cam.h / (sp.y - cam.horizon) - cam.dist;
+            if y <= d {
+                let y = y.max(-1.0);
+                return [x_at(y), y, h];
+            }
+        }
+        let z = cam.h - (sp.y - cam.horizon) / cam.scale_at(d);
+        [x_at(d), d, z.max(0.0)]
+    };
+    if pick.is_some() && resp.hovered() && !near_fixture {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    if !resp.clicked() {
+        return None;
+    }
+    match (clicked, pick, pointer) {
+        (Some(id), _, _) => Some(StageClick::Fixture(id)),
+        (None, Some(h), Some(p)) => Some(StageClick::Point(to_point(p, h))),
+        _ => None,
     }
 }
 
@@ -539,4 +602,26 @@ pub fn draw_plan(
         painter.text(p + vec2(0.0, 11.0), egui::Align2::CENTER_TOP, tag, egui::FontId::proportional(9.5), Color32::from_rgb(170, 170, 185));
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aim_at_points_the_beam_at_the_target() {
+        for hanging in [false, true] {
+            let f = FixtureInstance { id: 1, def_id: String::new(), name: String::new(), address: 1, x: -2.0, y: 4.0, z: 3.0, hanging, group: 0, aim_pan: 0.0, aim_tilt: 0.0 };
+            for target in [[1.0, 1.0, 1.2], [-3.0, 5.5, 0.0], [0.0, 6.0, 4.5], [-2.0, 4.0, 0.0]] {
+                let (pan, tilt) = aim_at(&f, target);
+                let d = beam_dir(&FxState { pan, tilt, ..Default::default() }, hanging);
+                let v = [target[0] - f.x, target[1] - f.y, target[2] - f.z];
+                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                for i in 0..3 {
+                    assert!((d[i] - v[i] / len).abs() < 1e-4, "{hanging} {target:?}: {d:?}");
+                }
+                assert!(pan.abs() <= 90.0 + 1e-3, "rest pan is the nearest: {pan}");
+            }
+        }
+    }
 }

@@ -1,6 +1,8 @@
 //! "Canali" panel under the stage: one fader per DMX channel of the selected light
 //! (all the selected lights of the same model move together), each with a flash
-//! button. Touched channels override the show until they are released.
+//! button. In the rig tab the touched channels override the show until they are
+//! released (live programmer); in the Show tab they are saved in the selected
+//! scene and win over what the scene gives to the light's group.
 
 use crate::app::*;
 #[allow(unused_imports)]
@@ -20,6 +22,8 @@ struct FaderOut {
     value: Option<u8>,
     double: bool,
     release: bool,
+    /// A drag begins (one undo step per gesture).
+    started: bool,
 }
 
 /// Vertical fader 0-255. Grabbing the knob moves it from where it is; pressing
@@ -30,7 +34,7 @@ fn fader(ui: &mut egui::Ui, value: u8, manual: bool, height: f32) -> (egui::Resp
     let span = (bot - top).max(1.0);
     let y_of = |v: f32| bot - span * v / 255.0;
     let knob_at = |v: f32| Rect::from_center_size(pos2(rect.center().x, y_of(v)), vec2(rect.width() - 6.0, 14.0));
-    let mut out = FaderOut { double: resp.double_clicked(), release: resp.secondary_clicked() || resp.long_touched(), ..Default::default() };
+    let mut out = FaderOut { double: resp.double_clicked(), release: resp.secondary_clicked() || resp.long_touched(), started: resp.drag_started(), ..Default::default() };
     let key = resp.id.with("grab");
     if resp.drag_started() {
         if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
@@ -88,19 +92,50 @@ fn cap_text(c: &ChannelDef, v: u8) -> Option<String> {
 impl App {
     /// Fixtures in the order of the list on the right (by group).
     pub fn list_order(&self) -> Vec<u32> {
-        Group::ALL.iter().flat_map(|g| self.project.fixtures.iter().filter(|f| f.group == *g).map(|f| f.id).collect::<Vec<_>>()).collect()
+        self.project.groups.iter().flat_map(|g| self.project.fixtures.iter().filter(|f| f.group == g.id).map(|f| f.id).collect::<Vec<_>>()).collect()
     }
 
+    /// Rig tab: the live programmer.
     pub fn faders_panel(&mut self, ctx: &egui::Context) {
         if !self.show_faders {
             return;
         }
-        egui::TopBottomPanel::bottom("fader_panel").resizable(true).default_height(300.0).height_range(190.0..=620.0).show(ctx, |ui| self.faders_ui(ui));
+        egui::TopBottomPanel::bottom("fader_panel").resizable(true).default_height(300.0).height_range(190.0..=620.0).show(ctx, |ui| self.faders_ui(ui, false));
     }
 
-    fn faders_ui(&mut self, ui: &mut egui::Ui) {
+    /// Show tab: the channels of the selected scene.
+    pub fn cue_faders_panel(&mut self, ctx: &egui::Context) {
+        if !self.show_cue_faders {
+            return;
+        }
+        egui::TopBottomPanel::bottom("cue_fader_panel").resizable(true).default_height(300.0).height_range(190.0..=620.0).show(ctx, |ui| self.faders_ui(ui, true));
+    }
+
+    /// Time to preview a scene at: now if the playhead is inside it, else just after its fade.
+    fn cue_view_time(&self, i: usize) -> Option<(f64, bool)> {
+        let s = self.cur_song()?;
+        let c = s.cues.get(i)?;
+        let end = s.cues.get(i + 1).map(|n| n.time).unwrap_or(f64::MAX);
+        let now = self.now();
+        if now >= c.time && now < end {
+            Some((now, true))
+        } else {
+            Some(((c.time + c.fade + 0.01).min((end - 0.01).max(c.time)), false))
+        }
+    }
+
+    fn faders_ui(&mut self, ui: &mut egui::Ui, scene: bool) {
         // fill the panel: it would otherwise shrink to the faders, which follow the panel
         ui.set_min_height(ui.available_height());
+        let cue_idx = match self.sel {
+            Sel::Cue(i) if scene && self.cur_song().map(|s| i < s.cues.len()).unwrap_or(false) => Some(i),
+            _ => None,
+        };
+        if scene && cue_idx.is_none() {
+            ui.add_space(8.0);
+            ui.label(RichText::new(ts("Seleziona una scena nella timeline: qui ne imposti a mano i canali DMX.")).color(Color32::GRAY));
+            return;
+        }
         let order = self.list_order();
         let main = self.sel_fixture.and_then(|id| self.project.fixtures.iter().find(|f| f.id == id)).cloned();
         let def = main.as_ref().and_then(|f| self.project.def(&self.catalog, &f.def_id)).cloned();
@@ -120,13 +155,33 @@ impl App {
                 }
             }
         }
+        // hand-set values (scene or live programmer) and the output to show under them
+        let cue = cue_idx.and_then(|i| self.cur_song().and_then(|s| s.cues.get(i))).cloned();
+        let view = cue_idx.and_then(|i| self.cue_view_time(i));
+        let set_values: std::collections::BTreeMap<(u32, usize), u8> = match &cue {
+            Some(c) => c.channels.iter().map(|x| ((x.fixture, x.ch as usize), x.value)).collect(),
+            None => self.manual.values.clone(),
+        };
+        let uni = match (&cue, view) {
+            // the scene alone (without the live programmer), at a moment inside it
+            (Some(_), Some((t, _))) => {
+                let frame = crate::engine::render_frame(&crate::engine::RenderInput { project: &self.project, catalog: &self.catalog, song: self.cur_song(), t, blackout: false, identify: None });
+                crate::engine::frame_universe(&self.project, &self.catalog, &frame)
+            }
+            _ => self.shared.lock().map(|s| s.universe).unwrap_or([0; 512]),
+        };
 
         let mut go: Option<u32> = None;
         let mut pick_model: Option<String> = None;
         let mut release_shown = false;
         let mut release_all = false;
+        let mut goto_cue = false;
         ui.add_space(2.0);
         ui.horizontal(|ui| {
+            if let Some(c) = &cue {
+                ui.label(RichText::new(t(&format!("Scena {} «{}»", cue_idx.unwrap_or(0), c.name))).strong().color(MANUAL));
+                ui.separator();
+            }
             let pos = main.as_ref().and_then(|m| order.iter().position(|x| *x == m.id));
             let n = order.len();
             if ui.add_enabled(n > 0, egui::Button::new("◀")).on_hover_text(ts("Faro precedente")).clicked() {
@@ -168,22 +223,31 @@ impl App {
                     .on_hover_text(ts("I fader valgono solo per i fari selezionati dello stesso modello del faro principale"));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                release_all = ui.add_enabled(!self.manual.values.is_empty(), egui::Button::new(ts("Rilascia tutto"))).on_hover_text(ts("Tutti i canali manuali tornano allo show")).clicked();
-                let any = targets.iter().any(|id| self.manual.values.keys().any(|k| k.0 == *id));
-                release_shown = ui.add_enabled(any, egui::Button::new(ts("↺ Rilascia"))).on_hover_text(ts("I canali dei fari mostrati tornano allo show")).clicked();
+                let (all_tip, shown_tip) = if scene {
+                    (ts("Tutti i canali della scena tornano a seguire i gruppi"), ts("I canali dei fari mostrati tornano a seguire la scena"))
+                } else {
+                    (ts("Tutti i canali manuali tornano allo show"), ts("I canali dei fari mostrati tornano allo show"))
+                };
+                release_all = ui.add_enabled(!set_values.is_empty(), egui::Button::new(ts("Rilascia tutto"))).on_hover_text(all_tip).clicked();
+                let any = targets.iter().any(|id| set_values.keys().any(|k| k.0 == *id));
+                release_shown = ui.add_enabled(any, egui::Button::new(ts("↺ Rilascia"))).on_hover_text(shown_tip).clicked();
+                if let Some((_, false)) = view {
+                    goto_cue = ui.button(ts("⏩ Vai alla scena")).on_hover_text(ts("Porta la riproduzione su questa scena per vederla sul palco")).clicked();
+                }
             });
         });
 
         // edits collected while drawing, applied to all the targets afterwards
         let mut set: Vec<(usize, Option<u8>)> = vec![];
         let mut flash: Vec<usize> = vec![];
+        let mut begin = false;
         if let (Some(m), Some(d)) = (&main, &def) {
-            let uni = self.shared.lock().map(|s| s.universe).unwrap_or([0; 512]);
-            ui.label(
-                RichText::new(ts("Trascina il fader · doppio tap sul fader: valore di riposo · tasto destro o tieni premuto: torna allo show · ⚡ tieni premuto: flash · doppio tap su ⚡: al massimo"))
-                    .size(10.5)
-                    .color(Color32::GRAY),
-            );
+            let help = if scene {
+                ts("Il valore fissato qui vince su quello che la scena dà al gruppo del faro (i colpi restano sopra) · doppio tap sul fader: valore di riposo · tasto destro o tieni premuto: torna alla scena · ⚡ flash solo di prova")
+            } else {
+                ts("Trascina il fader · doppio tap sul fader: valore di riposo · tasto destro o tieni premuto: torna allo show · ⚡ tieni premuto: flash · doppio tap su ⚡: al massimo")
+            };
+            ui.label(RichText::new(help).size(10.5).color(Color32::GRAY));
             // measured here: inside the horizontal scroll area the height is not the panel's
             // (two label rows, value box, flash button, spacing, frame margins, scroll bar)
             let fixed = 2.0 * 15.0 + ui.spacing().interact_size.y + FLASH_H + 5.0 * 3.0 + 8.0 + 12.0;
@@ -192,7 +256,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     for (i, c) in d.channels.iter().enumerate() {
                         let addr = m.address as usize + i;
-                        let manual = self.manual.values.get(&(m.id, i)).copied();
+                        let manual = set_values.get(&(m.id, i)).copied();
                         let out_v = if (1..=512).contains(&addr) { uni[addr - 1] } else { 0 };
                         let value = manual.unwrap_or(out_v);
                         let fill = if manual.is_some() { Color32::from_rgb(52, 40, 22) } else { Color32::from_rgb(28, 29, 37) };
@@ -208,6 +272,7 @@ impl App {
                             ui.add(egui::Label::new(RichText::new(&c.name).size(10.5)).truncate()).on_hover_text(&info);
                             let (resp, f) = fader(ui, value, manual.is_some(), h);
                             resp.on_hover_text(&info);
+                            begin |= f.started || f.double || f.release;
                             if let Some(v) = f.value {
                                 set.push((i, Some(v)));
                             }
@@ -218,15 +283,18 @@ impl App {
                                 set.push((i, None));
                             }
                             let mut v = value;
-                            if ui.add_sized(vec2(STRIP_W - 8.0, ui.spacing().interact_size.y), egui::DragValue::new(&mut v).range(0..=255)).changed() {
+                            let r = ui.add_sized(vec2(STRIP_W - 8.0, ui.spacing().interact_size.y), egui::DragValue::new(&mut v).range(0..=255));
+                            begin |= r.drag_started() || r.gained_focus();
+                            if r.changed() {
                                 set.push((i, Some(v)));
                             }
                             let (resp, held, double) = flash_button(ui, manual == Some(255));
-                            resp.on_hover_text(ts("Tieni premuto: flash al massimo · doppio tap: fissa al massimo"));
+                            resp.on_hover_text(if scene { ts("Tieni premuto: flash di prova (non resta nella scena) · doppio tap: fissa al massimo nella scena") } else { ts("Tieni premuto: flash al massimo · doppio tap: fissa al massimo") });
                             if held {
                                 flash.push(i);
                             }
                             if double {
+                                begin = true;
                                 set.push((i, Some(255)));
                             }
                         }));
@@ -238,28 +306,60 @@ impl App {
             ui.label(RichText::new(ts("Seleziona un faro nella lista o sul palco: qui compaiono i suoi canali DMX.")).color(Color32::GRAY));
         }
 
-        for id in &targets {
-            for (i, v) in &set {
-                match v {
-                    Some(v) => {
-                        self.manual.values.insert((*id, *i), *v);
-                    }
-                    None => {
-                        self.manual.values.remove(&(*id, *i));
+        let edit = !set.is_empty() || release_shown || release_all;
+        if scene && edit && (begin || release_shown || release_all) {
+            self.push_undo();
+        }
+        let song = self.song;
+        let cue_mut = cue_idx.and_then(|i| self.project.songs.get_mut(song).and_then(|s| s.cues.get_mut(i)));
+        match cue_mut {
+            Some(c) => {
+                for id in &targets {
+                    for (i, v) in &set {
+                        c.set_channel(*id, *i, *v);
                     }
                 }
+                if release_shown {
+                    c.channels.retain(|x| !targets.contains(&x.fixture));
+                }
+                if release_all {
+                    c.channels.clear();
+                }
             }
+            None => {
+                for id in &targets {
+                    for (i, v) in &set {
+                        match v {
+                            Some(v) => {
+                                self.manual.values.insert((*id, *i), *v);
+                            }
+                            None => {
+                                self.manual.values.remove(&(*id, *i));
+                            }
+                        }
+                    }
+                }
+                if release_shown {
+                    for id in &targets {
+                        self.manual.release(*id);
+                    }
+                }
+                if release_all {
+                    self.manual.values.clear();
+                }
+            }
+        }
+        // flash buttons are a momentary test, also in the scene mode
+        for id in &targets {
             for i in &flash {
                 self.manual.flash.insert((*id, *i));
             }
         }
-        if release_shown {
-            for id in &targets {
-                self.manual.release(*id);
+        // editing a scene: show it on stage (when the preview is elsewhere and stopped)
+        if let Some((t, inside)) = view {
+            if goto_cue || (edit && !inside && !self.is_playing()) {
+                self.seek(t);
             }
-        }
-        if release_all {
-            self.manual.values.clear();
         }
         if let Some(id) = go {
             self.sel_set.clear();
