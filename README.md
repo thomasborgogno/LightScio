@@ -18,7 +18,8 @@ LightSciò is a desktop app for Windows and macOS, written in Rust with [egui](h
    - **Custom groups:** the lights are programmed by group. The eight default groups can be renamed and you can create your own (e.g. *Wash dietro* and *Spot dietro*); every group has a *type* that tells the automatic generators and the hits how to use it.
    - **Moving-head positions (🎯):** named positions valid for the whole show ("Singer", "Guitarist", an "X" in the air…). Click on the 2.5D stage to aim the selected heads (floor point at a chosen height, or the backdrop), then fine-tune pan and tilt by hand. Scenes recall a position per group; the automatic generators never use them.
    - **Channels (🎚):** one fader per DMX channel of the selected lights, with flash buttons (live programmer).
-   - **Gobos in the preview:** when a channel (a fader, or a channel set by hand in a scene) selects a gobo slot of the fixture, the 2.5D view projects that gobo's image on the floor, in the colour of the light (shaking gobos wobble). The images come from the Open Fixture Library (`resources/gobos`), downloaded together with the fixtures; a library installed by an older version is refreshed once to get them. Fixtures already in a project keep the model they were saved with: give them the library model again (*Replace model*) to get gobo images.
+   - **Beams in the preview:** the 2.5D view draws each kind of light differently. Moving washes have wide, soft beams with no edges and leave a soft pool of light on the floor. Moving spots have sharp-edged beams that carry further and leave a disc with a sharp edge. PARs, beams and the other lights keep a plain cone with a brighter core.
+   - **Gobos in the preview:** when a channel (a fader, a channel set by hand in a scene, or the scene's *Gobo*) selects a gobo slot of the fixture, the 2.5D view projects that gobo's image on the floor, in the colour of the light, and the beam itself shows the gobo's openings as rays in the haze (shaking gobos wobble). The images come from the Open Fixture Library (`resources/gobos`), downloaded together with the fixtures; a library installed by an older version is refreshed once to get them. When the library has no image for a gobo, the preview uses a made-up pattern, different for each slot of the wheel: it only tells the gobos apart and does not look like the real one. Fixtures already in a project keep the model they were saved with: give them the library model again (*Replace model*) to get gobo images.
 2. **Songs and analysis** — load the separate stems of each song (MP3, WAV, FLAC, OGG). LightSciò analyses them:
    - tempo and first downbeat (a click track, if present, gives the exact tempo);
    - song parts: intro, verse, pre-chorus, chorus, bridge, solo, breaks, ending;
@@ -140,7 +141,7 @@ To change the app icon, put the new square picture somewhere and run `cargo run 
 
 Command-line options:
 
-- `--screenshot <file.png>` — start, render about 120 frames, save a picture of the window and exit (used for automated checks).
+- `--screenshot <file.png>` — start, render about 120 frames, save a picture of the window and exit (used for automated checks). It shows the built-in demo show, or the show given as `<file.luci>`; MIDI and DMX are never connected, even when the show starts in Live by itself.
 - `--dump-demo` — print the analysis of the built-in synthetic demo song.
 - `--test-ofl [folder]` — convert every fixture of the downloaded Open Fixture Library (or of the given `fixtures` folder) and print a summary.
 - `--version` — print the version.

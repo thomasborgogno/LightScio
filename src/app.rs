@@ -237,8 +237,9 @@ impl App {
         let catalog = crate::catalog::builtin();
         let mut path = None;
         let mut project = None;
-        // a show file opened by double click (file association set by the installer)
-        if let Some(f) = open_file.filter(|_| screenshot.is_none()) {
+        // a show file opened by double click (file association set by the installer), or
+        // passed with --screenshot to capture that show
+        if let Some(f) = open_file {
             if let Ok(pr) = load_project(&f) {
                 project = Some(pr);
                 path = Some(f);

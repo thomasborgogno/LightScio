@@ -630,7 +630,7 @@ pub fn apply_manual_states(p: &Project, catalog: &[FixtureDef], m: &Manual, stat
 }
 
 /// The gobo a channel of the model selects at DMX value `v`: ((wheel, slot), shaking).
-/// Only slots with an image (type Gobo) count; "Open" and the rest give None.
+/// Only gobo slots count (with or without an image in the library); "Open" and the rest give None.
 pub fn gobo_at(def: &FixtureDef, channel: usize, v: u8) -> Option<((u8, u8), bool)> {
     let cap = def.channels.get(channel)?.caps.iter().find(|c| c.start <= v && v <= c.end)?;
     if cap.slot <= 0.0 || !matches!(cap.typ.as_str(), "WheelSlot" | "WheelShake") {
@@ -643,7 +643,7 @@ pub fn gobo_at(def: &FixtureDef, channel: usize, v: u8) -> Option<((u8, u8), boo
     let n = cap.slot + (cap.slot_end - cap.slot) * frac;
     let idx = (n.round() as i64 - 1).rem_euclid(slots.len().max(1) as i64) as usize;
     let slot = slots.get(idx)?;
-    (slot.typ == "Gobo" && !slot.resource.is_empty()).then_some(((w as u8, idx as u8), cap.typ == "WheelShake"))
+    (slot.typ == "Gobo").then_some(((w as u8, idx as u8), cap.typ == "WheelShake"))
 }
 
 /// Inverse of `write_dmx` for the given kinds of channel.
@@ -710,7 +710,7 @@ fn read_dmx(def: &FixtureDef, inst: &FixtureInstance, uni: &[u8; 512], touched: 
         st.strobe = if v >= 10 { ((v - 10) as f32 / 245.0).max(0.05) } else { 0.0 };
     }
     if has(K::Gobo) {
-        // the first gobo channel that selects a gobo with an image wins
+        // the first gobo channel that selects a gobo wins
         let found = def.channels.iter().enumerate().filter(|(_, c)| c.kind == K::Gobo).find_map(|(i, _)| {
             let a = inst.address as usize + i;
             let v = (1..=512).contains(&a).then(|| uni[a - 1])?;

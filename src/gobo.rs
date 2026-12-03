@@ -80,30 +80,138 @@ fn rasterize(path: &std::path::Path, side: usize) -> Option<Vec<u8>> {
     }
 }
 
-/// The light mask of a gobo of the library, as a white image whose alpha is the mask.
-fn load(resource: &str) -> Option<egui::ColorImage> {
-    let path = crate::ofl::gobo_file(resource)?;
-    let mask = mask_from_rgba(&rasterize(&path, SIDE)?, SIDE);
-    let pixels = mask.iter().map(|a| egui::Color32::from_white_alpha(*a)).collect();
-    Some(egui::ColorImage { size: [SIDE, SIDE], pixels, source_size: egui::vec2(SIDE as f32, SIDE as f32) })
+/// Light mask of a gobo whose image the library does not have: a pattern of its own for
+/// each `seed`, so that two different gobos still look different (round holes on a ring,
+/// sometimes one in the middle, or radial slots).
+pub fn made_up_mask(seed: u64, side: usize) -> Vec<u8> {
+    let c = (side as f32 - 1.0) / 2.0;
+    let r = side as f32 / 2.0 * 0.97;
+    let n = 3 + (seed % 6) as usize;
+    let style = (seed / 6) % 3;
+    let turn = (seed / 18 % 7) as f32 * 0.4;
+    let mut out = vec![0u8; side * side];
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = ((x as f32 - c) / r, (y as f32 - c) / r);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > 1.0 {
+                continue;
+            }
+            let open = match style {
+                // slots from the centre outwards
+                0 => {
+                    let a = (dy.atan2(dx) + turn).rem_euclid(std::f32::consts::TAU / n as f32) / (std::f32::consts::TAU / n as f32);
+                    d > 0.18 && d < 0.92 && (a - 0.5).abs() < 0.17
+                }
+                // round holes on a ring, plus one in the middle with style 2
+                _ => {
+                    let hole = (0..n).any(|k| {
+                        let a = k as f32 / n as f32 * std::f32::consts::TAU + turn;
+                        ((dx - 0.58 * a.cos()).powi(2) + (dy - 0.58 * a.sin()).powi(2)).sqrt() < 0.75 / n as f32 + 0.06
+                    });
+                    hole || (style == 2 && d < 0.2)
+                }
+            };
+            if open {
+                out[y * side + x] = 255;
+            }
+        }
+    }
+    out
 }
 
-/// Textures of the gobos used so far (loaded the first time they are drawn).
+/// How much light of a gobo is seen across its beam from the side (the haze lights up
+/// where the openings let the light through): `bins` values from one edge of the beam to
+/// the other, 0..1 with the brightest = 1. `angle` turns the gobo (radians).
+pub fn side_profile(mask: &[u8], side: usize, angle: f32, bins: usize) -> Vec<f32> {
+    let (sn, cs) = angle.sin_cos();
+    let c = (side as f32 - 1.0) / 2.0;
+    let r = side as f32 / 2.0;
+    let mut open = vec![0f32; bins];
+    let mut all = vec![0f32; bins];
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = ((x as f32 - c) / r, (y as f32 - c) / r);
+            if dx * dx + dy * dy > 1.0 {
+                continue;
+            }
+            let u = dx * cs + dy * sn;
+            let b = (((u + 1.0) / 2.0 * bins as f32) as usize).min(bins - 1);
+            open[b] += mask[y * side + x] as f32 / 255.0;
+            all[b] += 1.0;
+        }
+    }
+    // the share of each line of sight that is open, not the sum: the edges are as bright as the middle
+    let frac: Vec<f32> = open.iter().zip(&all).map(|(o, a)| if *a > 0.0 { o / a } else { 0.0 }).collect();
+    let max = frac.iter().copied().fold(0.0, f32::max);
+    if max < 1e-3 {
+        return vec![0.0; bins];
+    }
+    frac.iter().map(|v| (v / max).powf(1.4)).collect()
+}
+
+/// A gobo ready to draw: the texture for the floor and the mask for the beam.
+pub struct GoboImage {
+    pub tex: egui::TextureHandle,
+    /// Light mask, `PROFILE_SIDE` × `PROFILE_SIDE`.
+    small: Vec<u8>,
+}
+
+/// Side of the mask the beam profile is taken from (smaller than the texture: it is read
+/// every frame). `SIDE` must be a multiple of it.
+const PROFILE_SIDE: usize = 64;
+
+impl GoboImage {
+    /// See [`side_profile`].
+    pub fn profile(&self, angle: f32, bins: usize) -> Vec<f32> {
+        side_profile(&self.small, PROFILE_SIDE, angle, bins)
+    }
+}
+
+/// The light mask of a gobo: its image in the library, else a made-up one.
+fn load(resource: &str, name: &str) -> Vec<u8> {
+    let real = crate::ofl::gobo_file(resource).and_then(|p| rasterize(&p, SIDE)).map(|rgba| mask_from_rgba(&rgba, SIDE));
+    real.unwrap_or_else(|| {
+        // FNV-1a: the same gobo gets the same pattern every time
+        let key = if resource.is_empty() { name } else { resource };
+        let seed = key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        made_up_mask(seed, SIDE)
+    })
+}
+
+fn shrink(mask: &[u8], from: usize, to: usize) -> Vec<u8> {
+    let k = from / to;
+    (0..to * to)
+        .map(|i| {
+            let (x, y) = (i % to * k, i / to * k);
+            let sum: u32 = (0..k).flat_map(|dy| (0..k).map(move |dx| (dx, dy))).map(|(dx, dy)| mask[(y + dy) * from + x + dx] as u32).sum();
+            (sum / (k * k) as u32) as u8
+        })
+        .collect()
+}
+
+/// Gobos drawn so far (loaded the first time they are drawn).
 #[derive(Default)]
 pub struct Gobos {
-    tex: HashMap<String, Option<egui::TextureHandle>>,
+    img: HashMap<String, GoboImage>,
 }
 
 impl Gobos {
-    /// Texture of a gobo resource ("gobos/circular-drops"); None if the library does not have it.
-    pub fn texture(&mut self, ctx: &egui::Context, resource: &str) -> Option<egui::TextureId> {
-        let entry = self.tex.entry(resource.to_string()).or_insert_with(|| load(resource).map(|img| ctx.load_texture(format!("gobo:{resource}"), img, egui::TextureOptions::LINEAR)));
-        entry.as_ref().map(|t| t.id())
+    /// Gobo slot `at` (wheel, slot) of a wheel. When the library has no image for it, a
+    /// made-up pattern (different for each slot, even when the slots have no names).
+    pub fn image(&mut self, ctx: &egui::Context, slot: &crate::model::SlotInfo, at: (u8, u8)) -> &GoboImage {
+        let key = if slot.resource.is_empty() { format!("|{}|{}.{}", slot.name, at.0, at.1) } else { slot.resource.clone() };
+        self.img.entry(key.clone()).or_insert_with(|| {
+            let mask = load(&slot.resource, &key);
+            let pixels = mask.iter().map(|a| egui::Color32::from_white_alpha(*a)).collect();
+            let img = egui::ColorImage { size: [SIDE, SIDE], pixels, source_size: egui::vec2(SIDE as f32, SIDE as f32) };
+            GoboImage { tex: ctx.load_texture(format!("gobo:{key}"), img, egui::TextureOptions::LINEAR), small: shrink(&mask, SIDE, PROFILE_SIDE) }
+        })
     }
 
     /// The library was updated: images are read again.
     pub fn clear(&mut self) {
-        self.tex.clear();
+        self.img.clear();
     }
 }
 
@@ -152,6 +260,26 @@ mod tests {
         let m = mask_from_rgba(&img, side);
         assert!(m[16 * side + 16] > 200);
         assert!(m[4 * side + 16] < 10);
+    }
+
+    #[test]
+    fn the_beam_shows_the_openings_of_the_gobo() {
+        let side = 64;
+        // open disc: an even beam
+        let open: Vec<u8> = disc_with_hole(side, 100.0, false).chunks(4).map(|p| p[0]).collect();
+        let p = side_profile(&open, side, 0.0, 16);
+        assert!(p.iter().all(|v| *v > 0.9), "{p:?}");
+        // one hole in the middle: one ray in the middle, dark sides
+        let hole = mask_from_rgba(&disc_with_hole(side, 8.0, false), side);
+        let p = side_profile(&hole, side, 0.0, 16);
+        assert!(p[7] > 0.9 && p[8] > 0.9 && p[1] < 0.05 && p[14] < 0.05, "{p:?}");
+        // a made-up gobo with holes on a ring: rays at the sides, darker between them
+        let m = made_up_mask(6, side);
+        let p = side_profile(&m, side, 0.0, 24);
+        let (lo, hi) = p.iter().fold((1f32, 0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(hi == 1.0 && lo < 0.3, "{p:?}");
+        // different seeds, different patterns
+        assert_ne!(made_up_mask(1, side), made_up_mask(2, side));
     }
 
     #[test]

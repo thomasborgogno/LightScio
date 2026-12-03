@@ -10,7 +10,8 @@ impl App {
     /// Rack mode: called when a project is opened. Goes to Live and arms the
     /// automatic connection of the remembered MIDI input and DMX interface.
     pub fn enter_auto_live(&mut self) {
-        if !self.project.settings.auto_live {
+        // a screenshot never touches the real MIDI / DMX devices
+        if !self.project.settings.auto_live || self.screenshot.is_some() {
             return;
         }
         self.tab = Tab::Live;
