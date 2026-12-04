@@ -145,8 +145,10 @@ fn look_state(
             let d = d.min(nf - d);
             (1.0 - d / 1.2).clamp(0.08, 1.0) as f32
         }
-        Effect::Alternate => {
+        Effect::Alternate | Effect::OuterInner => {
             let c = (beat / rate).floor().rem_euclid(2.0) as usize;
+            // outer / inner: the same pairs as the "outer / inner" colours (A B B A, A B A A B A…)
+            let k = if look.effect == Effect::OuterInner && n >= 4 { ColorSpread::Mirror.slot(k, n) } else { k };
             if k % 2 == c {
                 1.0
             } else {
@@ -1077,6 +1079,17 @@ mod tests {
         s.cues.push(c);
         s.hits = hits;
         s
+    }
+
+    #[test]
+    fn outer_and_inner_lights_go_on_in_turn() {
+        let look = GroupLook { intensity: 1.0, effect: Effect::OuterInner, rate: 1.0, ..Default::default() };
+        let inst = FixtureInstance::default();
+        let on = |n: usize, beat: f64| (0..n).map(|k| look_state(&look, None, &inst, k, n, beat, 0.0, None, None).dim > 0.5).collect::<Vec<_>>();
+        assert_eq!(on(4, 0.5), vec![true, false, false, true], "first the outer ones");
+        assert_eq!(on(4, 1.5), vec![false, true, true, false], "then the inner ones");
+        assert_eq!(on(6, 0.5), vec![true, false, true, true, false, true]);
+        assert_eq!(on(3, 0.5), vec![true, false, true], "fewer than 4: odd / even");
     }
 
     #[test]

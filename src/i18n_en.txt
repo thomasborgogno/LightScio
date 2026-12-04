@@ -970,3 +970,4 @@ Reimposta il gruppo: tutti i valori al predefinito, gruppo spento ||| Reset the 
 Reimpostare e spegnere questo gruppo? ||| Reset and switch off this group?
 Sì, reimposta ||| Yes, reset
 Nuova scena al punto di ascolto, con tutto spento ||| New scene at the playhead, all off
+Alternato esterni/interni ||| Alternating outer/inner

@@ -12,6 +12,8 @@ pub enum Effect {
     Snare,
     Chase,
     Alternate,
+    /// The outer and the inner lights in turn (A B B A); with fewer than 4 lights, odd / even.
+    OuterInner,
     Breath,
     Sparkle,
     ColorChase,
@@ -19,13 +21,14 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 10] = [
+    pub const ALL: [Effect; 11] = [
         Effect::Static,
         Effect::Pulse,
         Effect::Kick,
         Effect::Snare,
         Effect::Chase,
         Effect::Alternate,
+        Effect::OuterInner,
         Effect::Breath,
         Effect::Sparkle,
         Effect::ColorChase,
@@ -39,6 +42,7 @@ impl Effect {
             Effect::Snare => ts("Segue il rullante"),
             Effect::Chase => ts("Rincorsa (chase)"),
             Effect::Alternate => ts("Alternato pari/dispari"),
+            Effect::OuterInner => ts("Alternato esterni/interni"),
             Effect::Breath => ts("Respiro lento"),
             Effect::Sparkle => ts("Scintillio casuale"),
             Effect::ColorChase => ts("Giro di colori"),
