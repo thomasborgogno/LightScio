@@ -166,6 +166,13 @@ pub struct FixtureDef {
     pub strobe_max: u8,
     #[serde(default)]
     pub custom: bool,
+    /// Do not use the fine pan channel (some heads jerk on it): it stays at 0 and the pan
+    /// channel alone gives the position, rounded to the nearest step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_pan_fine: bool,
+    /// The same for the fine tilt channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_tilt_fine: bool,
     /// Wheels (colours, gobos, …) with their slots (from the fixture library).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheels: Vec<WheelInfo>,

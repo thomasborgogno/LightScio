@@ -622,6 +622,8 @@ pub(super) fn convert(fx: &Value, man_key: &str, manufacturer: &str, fixture_key
             strobe_min: 10,
             strobe_max: 250,
             custom: true,
+            no_pan_fine: false,
+            no_tilt_fine: false,
             wheels: wheels(fx),
             info: Some(Box::new(fixture_info(fx, m, man_key, fixture_key, manufacturer, version))),
         };

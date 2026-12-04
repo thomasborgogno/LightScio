@@ -971,3 +971,8 @@ Reimpostare e spegnere questo gruppo? ||| Reset and switch off this group?
 Sì, reimposta ||| Yes, reset
 Nuova scena al punto di ascolto, con tutto spento ||| New scene at the playhead, all off
 Alternato esterni/interni ||| Alternating outer/inner
+
+✏ Modifica ||| ✏ Edit
+Modifica questo modello: vale per tutti i fari del progetto che lo usano ||| Edit this model: for all the lights of the project that use it
+Non usare il canale fine ||| Do not use the fine channel
+Per le teste che sul canale fine vanno a scatti: il canale fine resta a 0 e la posizione la dà solo il canale normale (a passi di circa un grado, ma regolari). ||| For heads that jerk on the fine channel: the fine channel stays at 0 and only the normal channel gives the position (in steps of about one degree, but steady).

@@ -189,6 +189,9 @@ impl App {
                 if ui.button(ts("ℹ Scheda")).on_hover_text(ts("Dati del faro: dimensioni, peso, potenza, canali, ruote, link")).clicked() {
                     self.info_def = Some(d.clone());
                 }
+                if d.custom && self.project.custom_defs.iter().any(|x| x.id == d.id) && ui.button(ts("✏ Modifica")).on_hover_text(ts("Modifica questo modello: vale per tutti i fari del progetto che lo usano")).clicked() {
+                    self.edit_def = Some(d.clone());
+                }
                 if ui.button(ts("✏ Duplica e modifica")).clicked() {
                     let mut nd = d.clone();
                     nd.custom = true;
@@ -249,6 +252,8 @@ impl App {
                 strobe_min: 10,
                 strobe_max: 250,
                 custom: true,
+                no_pan_fine: false,
+                no_tilt_fine: false,
                 wheels: vec![],
         info: None,
             });
@@ -322,6 +327,19 @@ impl App {
                         ui.add(egui::DragValue::new(&mut d.tilt_range).range(90.0..=360.0).suffix("°"));
                     });
                     ui.end_row();
+                    if d.has(ChannelKind::PanFine) || d.has(ChannelKind::TiltFine) {
+                        ui.label(ts("Non usare il canale fine"));
+                        ui.horizontal(|ui| {
+                            let tip = ts("Per le teste che sul canale fine vanno a scatti: il canale fine resta a 0 e la posizione la dà solo il canale normale (a passi di circa un grado, ma regolari).");
+                            if d.has(ChannelKind::PanFine) {
+                                ui.checkbox(&mut d.no_pan_fine, ts("Pan")).on_hover_text(tip);
+                            }
+                            if d.has(ChannelKind::TiltFine) {
+                                ui.checkbox(&mut d.no_tilt_fine, ts("Tilt")).on_hover_text(tip);
+                            }
+                        });
+                        ui.end_row();
+                    }
                 }
                 if d.has(ChannelKind::Shutter) || d.has(ChannelKind::Strobe) {
                     ui.label(ts("Shutter aperto / chiuso"));

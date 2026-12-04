@@ -600,6 +600,9 @@ pub fn write_dmx(def: &FixtureDef, inst: &FixtureInstance, st: &FxState, uni: &m
     let pan16 = (((pan + def.pan_range * 0.5) / def.pan_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
     let tilt16 = (((tilt + def.tilt_range * 0.5) / def.tilt_range.max(1.0)).clamp(0.0, 1.0) * 65535.0) as u16;
     let prism = def.prism_dmx(st.prism, st.prism_rot);
+    // without the fine channel: the nearest step of the coarse one, the fine one at 0
+    let coarse = |v: u16, alone: bool| if alone { ((v as u32 + 128) >> 8).min(255) as u8 } else { (v >> 8) as u8 };
+    let fine = |v: u16, alone: bool| if alone { 0 } else { (v & 0xff) as u8 };
     for (i, c) in def.channels.iter().enumerate() {
         let a = inst.address as usize + i;
         if a == 0 || a > 512 {
@@ -626,10 +629,10 @@ pub fn write_dmx(def: &FixtureDef, inst: &FixtureInstance, st: &FxState, uni: &m
                 to8(a * scale * 0.8)
             }
             ChannelKind::Uv => 0,
-            ChannelKind::Pan => (pan16 >> 8) as u8,
-            ChannelKind::PanFine => (pan16 & 0xff) as u8,
-            ChannelKind::Tilt => (tilt16 >> 8) as u8,
-            ChannelKind::TiltFine => (tilt16 & 0xff) as u8,
+            ChannelKind::Pan => coarse(pan16, def.no_pan_fine),
+            ChannelKind::PanFine => fine(pan16, def.no_pan_fine),
+            ChannelKind::Tilt => coarse(tilt16, def.no_tilt_fine),
+            ChannelKind::TiltFine => fine(tilt16, def.no_tilt_fine),
             ChannelKind::Shutter => {
                 if st.strobe > 0.0 {
                     let lo = def.strobe_min as f32;
@@ -1208,6 +1211,28 @@ mod tests {
         let r = |t| render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t, blackout: false, identify: None, master: 1.0 });
         assert!((r(1.5)[0].dim - 0.5).abs() < 0.05, "half way down: {}", r(1.5)[0].dim);
         assert_eq!(r(2.5)[0].dim, 0.0);
+    }
+
+    #[test]
+    fn a_model_can_leave_the_fine_tilt_alone() {
+        let cat = crate::catalog::builtin();
+        let mut def = cat.iter().find(|d| d.kind.is_moving() && d.has(ChannelKind::TiltFine) && d.has(ChannelKind::PanFine)).unwrap().clone();
+        let ch = |k: ChannelKind| def.channels.iter().position(|c| c.kind == k).unwrap();
+        let (pan, pan_f, tilt, tilt_f) = (ch(ChannelKind::Pan), ch(ChannelKind::PanFine), ch(ChannelKind::Tilt), ch(ChannelKind::TiltFine));
+        let inst = FixtureInstance { address: 1, ..Default::default() };
+        let st = FxState { tilt: 10.3, pan: 20.3, ..Default::default() };
+        let out = |def: &FixtureDef| {
+            let mut u = [0u8; 512];
+            write_dmx(def, &inst, &st, &mut u);
+            (u[pan], u[pan_f], u[tilt], u[tilt_f])
+        };
+        let (p, pf, t, tf) = out(&def);
+        def.no_tilt_fine = true;
+        let (p2, pf2, t2, tf2) = out(&def);
+        assert_eq!((p2, pf2), (p, pf), "the pan does not change");
+        assert_eq!(tf2, 0, "the fine tilt stays still");
+        let exact = t as f32 + tf as f32 / 256.0;
+        assert!((t2 as f32 - exact).abs() <= 0.5, "the nearest step: {t2} for {exact}");
     }
 
     #[test]
