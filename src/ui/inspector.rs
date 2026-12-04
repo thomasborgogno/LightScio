@@ -183,7 +183,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 ui.label(ts("Durata (s)"));
-                ui.add(egui::Slider::new(&mut h.duration, 0.02..=8.0).logarithmic(true).fixed_decimals(2));
+                ui.add(egui::Slider::new(&mut h.duration, 0.02..=600.0).logarithmic(true).fixed_decimals(2));
             });
             let d = h.duration;
             ui.horizontal(|ui| {

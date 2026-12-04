@@ -564,11 +564,11 @@ impl App {
                             if let Some(h) = s.hits.get_mut(i) {
                                 let at = if snap { ana.snap(t, 4.0) } else { t.max(0.0) };
                                 if matches!(d, TlDrag::HitEnd(_)) {
-                                    h.duration = (at - h.time).clamp(0.02, 30.0);
+                                    h.duration = (at - h.time).max(0.02);
                                 } else {
                                     // the end stays: the start moves
                                     let end = h.time + h.duration;
-                                    h.time = at.min(end - 0.02).max(end - 30.0).max(0.0);
+                                    h.time = at.min(end - 0.02).max(0.0);
                                     h.duration = end - h.time;
                                 }
                                 // the fades stay inside

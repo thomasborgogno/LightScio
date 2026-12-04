@@ -213,9 +213,6 @@ fn look_state(
     st
 }
 
-/// How far back hits are looked up: the longest hit lasts 8 s (see `parse_claude`), plus its tail.
-const MAX_HIT_SPAN: f64 = 10.0;
-
 pub struct RenderInput<'a> {
     pub project: &'a Project,
     pub catalog: &'a [FixtureDef],
@@ -431,7 +428,9 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
     // its colours, so flashes, blinders and strobe bursts leave them alone (a blackout still dims them)
     let wheel: Vec<bool> = p.fixtures.iter().map(|f| p.def(inp.catalog, &f.def_id).map(|d| d.has(ChannelKind::ColorWheel) && !d.has_rgb()).unwrap_or(false)).collect();
     let mut hit = vec![false; out.len()];
-    let start = song.hits.partition_point(|h| h.time < t - MAX_HIT_SPAN);
+    // hits that may still be on: as far back as the longest one lasts (plus its short tail)
+    let span = song.hits.iter().map(|h| h.duration).fold(0.0, f64::max) + 1.0;
+    let start = song.hits.partition_point(|h| h.time < t - span);
     for h in &song.hits[start..] {
         if h.time > t {
             break;
@@ -1235,5 +1234,15 @@ mod tests {
         let st = at(&s, 19.0)[0];
         assert!(st.dim > 0.0 && st.dim < 1.0);
         assert_eq!(st.tilt, 10.0);
+    }
+
+    #[test]
+    fn a_long_hit_lasts_all_its_length() {
+        let (p, cat) = rig();
+        let look = GroupLook { intensity: 0.2, ..GroupLook::default() };
+        let s = one_light_song(vec![(0, look)], vec![Hit::new(1.0, HitKind::Flash, 25.0)]);
+        let at = |t| render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t, blackout: false, identify: None, master: 1.0 });
+        assert!(at(20.0)[0].dim > 0.7, "still on after 19 s");
+        assert!(at(27.0)[0].dim < 0.3, "and over after its end");
     }
 }
