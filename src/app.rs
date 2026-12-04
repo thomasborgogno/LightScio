@@ -44,6 +44,10 @@ pub enum Sel {
 pub enum TlDrag {
     Cue(usize),
     Hit(usize),
+    /// The end of a hit: its length.
+    HitEnd(usize),
+    /// The start of a hit, its end staying where it is.
+    HitStart(usize),
     Boundary(usize),
     Seek,
     /// Lane being resized: lane, pointer y at start, height at start, lanes of that kind above.

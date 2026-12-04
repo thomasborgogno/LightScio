@@ -12,6 +12,7 @@ const COLD: &[[[u8; 3]; 3]] = &[
     [[90, 0, 255], [40, 60, 255], [170, 0, 255]],    // violet
     [[0, 40, 200], [0, 150, 255], [110, 0, 255]],    // night
     [[0, 210, 255], [190, 235, 255], [0, 120, 255]], // arctic
+    [[0, 230, 160], [0, 170, 255], [110, 255, 210]], // aqua green
 ];
 const WARM: &[[[u8; 3]; 3]] = &[
     [[255, 40, 0], [255, 140, 0], [255, 210, 80]],  // fire
@@ -19,13 +20,10 @@ const WARM: &[[[u8; 3]; 3]] = &[
     [[255, 110, 0], [255, 170, 30], [255, 50, 0]],  // amber
     [[255, 80, 30], [255, 0, 70], [255, 170, 60]],  // sunset
     [[255, 180, 50], [255, 120, 10], [255, 225, 140]], // gold
+    [[160, 255, 0], [255, 140, 0], [255, 200, 40]], // lime and orange
 ];
-const RED_BLUE: &[[[u8; 3]; 3]] = &[
-    [[255, 0, 0], [0, 40, 255], [255, 30, 20]],
-    [[0, 40, 255], [255, 0, 0], [0, 110, 255]],
-    [[220, 0, 30], [30, 60, 255], [255, 0, 0]],
-    [[0, 60, 255], [255, 20, 0], [0, 0, 200]],
-];
+/// Red and blue beams together: they suit the energetic parts of a rock song.
+const RED_BLUE: [[u8; 3]; 3] = [[255, 0, 0], [0, 40, 255], [220, 0, 30]];
 /// The palettes of the "mixed" colours (the parts of a song in different families).
 const MIXED: &[[[u8; 3]; 3]] = &[
     [[30, 80, 255], [0, 200, 255], [160, 220, 255]], // 0 ice
@@ -36,13 +34,15 @@ const MIXED: &[[[u8; 3]; 3]] = &[
     [[40, 255, 80], [0, 170, 120], [190, 255, 60]],  // 5 forest
     [[120, 0, 255], [210, 0, 255], [60, 40, 255]],   // 6 violet
     [[255, 0, 0], [200, 0, 40], [255, 70, 40]],      // 7 red
-    [[255, 0, 0], [0, 40, 255], [255, 30, 20]],      // 8 red and blue
+    [[0, 255, 60], [150, 255, 0], [0, 180, 255]],    // 8 lime (rhythmic songs)
+    [[0, 255, 170], [0, 200, 120], [0, 150, 255]],   // 9 aqua green (calm songs)
 ];
 const NEON: &[[[u8; 3]; 3]] = &[
     [[255, 0, 140], [140, 0, 255], [255, 90, 200]], // magenta
     [[255, 0, 200], [0, 220, 255], [140, 0, 255]],  // neon
     [[0, 230, 255], [255, 0, 160], [80, 0, 255]],   // cyber
     [[170, 0, 255], [255, 0, 120], [0, 180, 255]],  // ultraviolet
+    [[0, 255, 80], [255, 0, 180], [0, 220, 255]],   // acid green
 ];
 
 const WARM_WHITE: [u8; 3] = [255, 214, 170];
@@ -75,29 +75,66 @@ pub struct Pals {
     other: [[u8; 3]; 3],
     /// White of the front wash (it lights the faces): warmer in warm songs.
     front: [u8; 3],
+    /// Energetic parts may have red and blue beams together.
+    red_blue: bool,
+}
+
+impl Pals {
+    /// Every colour the song uses, and white: where a second group of moving heads takes a
+    /// colour that stands out from the first one.
+    fn pool(&self) -> Vec<[u8; 3]> {
+        let mut v: Vec<[u8; 3]> = vec![];
+        let extra: &[[u8; 3]] = if self.red_blue { &RED_BLUE } else { &[] };
+        // the main colours of the palettes (the third one is a shade of them)
+        for c in self.verse[..2].iter().chain(&self.chorus[..2]).chain(&self.other[..2]).chain(&self.cool[..2]).chain(extra).chain(&[[255, 255, 255]]) {
+            if !v.contains(c) {
+                v.push(*c);
+            }
+        }
+        v
+    }
+}
+
+/// How different two colours look: mostly the hue (a red and a blue: far; two blues: near),
+/// and white against a saturated colour. 0..~1.
+pub fn colour_distance(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let hsv = |c: [u8; 3]| {
+        let [r, g, b] = c.map(|x| x as f32 / 255.0);
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let d = mx - mn;
+        let h = if d <= 0.0 {
+            0.0
+        } else if mx == r {
+            60.0 * ((g - b) / d).rem_euclid(6.0)
+        } else if mx == g {
+            60.0 * ((b - r) / d + 2.0)
+        } else {
+            60.0 * ((r - g) / d + 4.0)
+        };
+        (h, if mx > 0.0 { d / mx } else { 0.0 })
+    };
+    let ((ha, sa), (hb, sb)) = (hsv(a), hsv(b));
+    let dh = (ha - hb).abs();
+    let dh = dh.min(360.0 - dh) / 180.0;
+    dh * sa.min(sb) + (sa - sb).abs() * 0.8
 }
 
 /// The colours of a song: the choice of the user; "by the mood" becomes one family of tones
-/// that suits its character (energetic rock: warm, or red and blue; ballads, dance and quiet
-/// songs: cold).
+/// that suits its character (energetic rock: warm; ballads, dance and quiet songs: cold).
 pub fn song_mood(song: &Song) -> ColorMood {
     if song.mood != ColorMood::Auto {
         return song.mood;
     }
-    auto_mood(song.analysis.as_ref(), &song.name)
+    auto_mood(song.analysis.as_ref())
 }
 
-/// The family of tones that suits a song, from its analysis (the name picks between two
-/// that suit it equally).
-pub fn auto_mood(a: Option<&Analysis>, name: &str) -> ColorMood {
+/// The family of tones that suits a song, from its analysis.
+pub fn auto_mood(a: Option<&Analysis>) -> ColorMood {
     let Some(a) = a else { return ColorMood::Contrast };
     let ch = a.character.as_str();
     if ch.starts_with("Rock") {
-        if seed(name).is_multiple_of(2) {
-            ColorMood::RedBlue
-        } else {
-            ColorMood::Warm
-        }
+        ColorMood::Warm
     } else if ch.starts_with("Ballad") || ch.starts_with("Dance") {
         ColorMood::Cold
     } else if a.mean_intensity >= 0.45 || a.bpm >= 118.0 {
@@ -109,8 +146,8 @@ pub fn auto_mood(a: Option<&Analysis>, name: &str) -> ColorMood {
 
 type Pal = [[u8; 3]; 3];
 
-/// Palettes of the parts with "mixed" colours, by the character of the song (rock songs often
-/// get red and blue): (verse, chorus, other, intro).
+/// Palettes of the parts with "mixed" colours, by the character of the song: (verse, chorus,
+/// other, intro).
 fn mixed_palettes(song: &Song) -> (Pal, Pal, Pal, Pal) {
     let ch = song.analysis.as_ref().map(|a| a.character.clone()).unwrap_or_default();
     let s = seed(&song.name);
@@ -118,13 +155,13 @@ fn mixed_palettes(song: &Song) -> (Pal, Pal, Pal, Pal) {
     let (verse, chorus, other) = if ch.starts_with("Rock") {
         (pick(&[0, 3, 6, 8], 0), pick(&[1, 7, 4, 8], 1), pick(&[2, 6, 8], 2))
     } else if ch.starts_with("Ballad") {
-        (pick(&[0, 3], 0), pick(&[6, 2, 4], 1), pick(&[5, 3], 2))
+        (pick(&[0, 3, 9], 0), pick(&[6, 2, 4, 9], 1), pick(&[5, 3, 9], 2))
     } else if ch.starts_with("Dance") {
-        (pick(&[3, 6], 0), pick(&[2, 4, 5], 1), pick(&[0, 1], 2))
+        (pick(&[3, 6, 8], 0), pick(&[2, 4, 5, 8], 1), pick(&[0, 1, 8], 2))
     } else {
-        (pick(&[0, 3, 5, 6], 0), pick(&[1, 2, 4, 7], 1), pick(&[6, 5, 2], 2))
+        (pick(&[0, 3, 5, 6, 9], 0), pick(&[1, 2, 4, 7, 8], 1), pick(&[6, 5, 2, 8], 2))
     };
-    (verse, chorus, other, pick(&[0, 6, 3], 3))
+    (verse, chorus, other, pick(&[0, 6, 3, 9], 3))
 }
 
 fn palettes(song: &Song) -> Pals {
@@ -134,13 +171,16 @@ fn palettes(song: &Song) -> Pals {
     let (verse, chorus, other, cool) = match mood {
         ColorMood::Mixed => mixed_palettes(song),
         ColorMood::Warm => (pick(WARM, 0), pick(WARM, 1), pick(WARM, 2), pick(WARM, 3)),
-        ColorMood::RedBlue => (pick(RED_BLUE, 0), pick(RED_BLUE, 1), pick(RED_BLUE, 2), pick(RED_BLUE, 1)),
         ColorMood::Neon => (pick(NEON, 0), pick(NEON, 1), pick(NEON, 2), pick(COLD, 0)),
         ColorMood::Contrast => (pick(COLD, 0), pick(WARM, 1), pick(NEON, 2), pick(COLD, 3)),
         ColorMood::Cold | ColorMood::Auto => (pick(COLD, 0), pick(COLD, 1), pick(COLD, 2), pick(COLD, 3)),
     };
     let front = if matches!(mood, ColorMood::Cold | ColorMood::Neon) { NEUTRAL_WHITE } else { WARM_WHITE };
-    Pals { cool, verse, chorus, other, front }
+    // red and blue beams together in the energetic parts of a rock song (not when the song
+    // keeps one family of tones)
+    let rock = song.analysis.as_ref().map(|a| a.character.starts_with("Rock")).unwrap_or(false);
+    let red_blue = rock && matches!(mood, ColorMood::Mixed | ColorMood::Contrast);
+    Pals { cool, verse, chorus, other, front, red_blue }
 }
 
 fn look(intensity: f32, colors: Vec<[u8; 3]>, effect: Effect, rate: f32) -> GroupLook {
@@ -174,6 +214,9 @@ pub fn section_looks(kind: SectionKind, i: f32, pals: &Pals, var: usize, dance: 
         SectionKind::Bridge | SectionKind::Solo | SectionKind::Other => pals.other,
         SectionKind::Break => [pals.verse[0], pals.verse[0], pals.verse[0]],
     };
+    // energetic rock: red and blue beams together, in some of the scenes
+    let energetic = !matches!(kind, SectionKind::Intro | SectionKind::Outro | SectionKind::Break) && i >= 0.6;
+    let pal = if pals.red_blue && energetic && (var + kind as usize).is_multiple_of(2) { RED_BLUE } else { pal };
     let rot = |k: usize| -> Vec<[u8; 3]> {
         let mut v = pal.to_vec();
         v.rotate_left((k + var) % 3);
@@ -326,7 +369,7 @@ impl Layout {
     }
     /// From one look per kind (`section_looks`) to one look per group. `salt` makes the
     /// random choices (gobos, how the colours go to the lights) differ from scene to scene.
-    pub fn looks(&self, by_kind: &[GroupLook], salt: u64) -> Vec<GroupLook> {
+    pub fn looks(&self, by_kind: &[GroupLook], salt: u64, pals: &Pals) -> Vec<GroupLook> {
         let mut out = vec![GroupLook::default(); self.slots];
         for (id, kind, var) in &self.groups {
             if let (Some(slot), Some(l)) = (out.get_mut(*id as usize), by_kind.get(kind.idx())) {
@@ -340,7 +383,50 @@ impl Layout {
             }
         }
         self.finish(&mut out, salt, true);
+        self.contrast(&mut out, by_kind, salt, &pals.pool());
         out
+    }
+
+    /// The 2nd, 3rd… group of moving heads of the same kind (e.g. spots next to washes at the
+    /// back) takes a colour clearly different from the first group, so the two stand apart;
+    /// a calm scene sometimes keeps them alike.
+    fn contrast(&self, looks: &mut [GroupLook], by_kind: &[GroupLook], salt: u64, pool: &[[u8; 3]]) {
+        for (id, kind, var) in &self.groups {
+            if *var == 0 || !matches!(kind, GroupKind::HeadsFront | GroupKind::HeadsBack) {
+                continue;
+            }
+            let calm = by_kind.get(kind.idx()).map(|l| l.intensity < 1.0).unwrap_or(false);
+            if calm && rnd(salt, *id as u64 + 2000).is_multiple_of(2) {
+                continue;
+            }
+            // the colours already on the groups before it
+            let before: Vec<[u8; 3]> = self
+                .groups
+                .iter()
+                .filter(|(g, k, v)| k == kind && v < var && looks.get(*g as usize).map(|l| l.intensity > 0.0).unwrap_or(false))
+                .filter_map(|(g, ..)| looks.get(*g as usize)?.colors.first().copied())
+                .collect();
+            if before.is_empty() {
+                continue;
+            }
+            let wheel = self.wheels.get(id);
+            // how far it is from the colours before it; a colour the wheel of the spots cannot
+            // really show (it would snap to another one) counts less
+            let cands: Vec<([u8; 3], f32)> = pool
+                .iter()
+                .map(|&c| {
+                    let shown = wheel.map(|w| crate::engine::snap_to_wheel(w, c)).unwrap_or(c);
+                    let far = before.iter().map(|&b| colour_distance(b, shown)).fold(f32::MAX, f32::min);
+                    (shown, far - colour_distance(c, shown) * 0.6)
+                })
+                .collect();
+            let best = cands.iter().map(|c| c.1).fold(0.0, f32::max);
+            // one of the most different colours, not always the same one
+            let good: Vec<[u8; 3]> = cands.iter().filter(|c| c.1 >= best * 0.75 && c.1 > 0.0).map(|c| c.0).collect();
+            if let (Some(l), false) = (looks.get_mut(*id as usize), good.is_empty()) {
+                l.colors = vec![good[(rnd(salt, *id as u64 + 3000) % good.len() as u64) as usize]];
+            }
+        }
     }
 
     /// What every generated scene gets, by the rules or by Claude:
@@ -436,7 +522,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         } else {
             0.05
         };
-        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance), salt(cues.len())), channels: vec![] };
+        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance), salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false };
         c.fix(layout.slots);
         cues.push(c);
         // variation every 8 bars inside long sections
@@ -450,8 +536,10 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                     time: t,
                     name: format!("{} · var {}", s.label, var),
                     fade: 0.05,
-                    looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, var, dance), salt(cues.len())),
+                    looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, var, dance), salt(cues.len()), &pals),
                     channels: vec![],
+                    fade_out: 0.0,
+                    dark: false,
                 };
                 c.fix(layout.slots);
                 cues.push(c);
@@ -487,22 +575,22 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                     looks[GroupKind::HeadsBack.idx()].move_rate = 2.0;
                 }
                 let name = if roll { crate::i18n::t(&format!("Rullata verso {}", n.label)) } else { crate::i18n::t(&format!("Salita verso {}", n.label)) };
-                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks, salt(cues.len())), channels: vec![] };
+                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks, salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false };
                 c.fix(layout.slots);
                 cues.push(c);
                 if build && n.intensity > 0.85 {
-                    hits.push(Hit { time: n.start - a.spb() * 2.0, kind: HitKind::Strobe, duration: a.spb() * 2.0 - 0.02 });
+                    hits.push(Hit::new(n.start - a.spb() * 2.0, HitKind::Strobe, a.spb() * 2.0 - 0.02));
                 }
             }
             // blinder punch on strong section starts
             if n.intensity > 0.6 && n.intensity > s.intensity + 0.1 {
-                hits.push(Hit { time: n.start, kind: HitKind::Blinder, duration: 0.15 });
+                hits.push(Hit::new(n.start, HitKind::Blinder, 0.15));
             }
         }
     }
     // stops and accents
     for &(t, d) in &a.stops {
-        hits.push(Hit { time: t, kind: HitKind::Blackout, duration: (d - 0.02).max(0.05) });
+        hits.push(Hit::new(t, HitKind::Blackout, (d - 0.02).max(0.05)));
     }
     // white flashes only where they belong: drum hits standing alone in the quiet...
     let final_hit = final_ringing_hit(a);
@@ -510,13 +598,13 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         if final_hit.map(|(f, _)| (f - t).abs() < 0.5).unwrap_or(false) || hits.iter().any(|h| (h.time - t).abs() < 0.3) {
             continue;
         }
-        hits.push(Hit { time: t, kind: HitKind::Flash, duration: 0.1 });
+        hits.push(Hit::new(t, HitKind::Flash, 0.1));
     }
     // ...and the last hit of the song that rings on: everything lit, then a fade to black
     // as long as the ring
     if let Some((t, ring)) = final_hit {
         hits.retain(|h| (h.time - t).abs() >= 0.3);
-        hits.push(Hit { time: t, kind: HitKind::Flash, duration: 0.15 });
+        hits.push(Hit::new(t, HitKind::Flash, 0.15));
         let mut looks = section_looks(SectionKind::Chorus, 1.0, &pals, 0, false);
         for l in looks.iter_mut() {
             l.effect = Effect::Static;
@@ -525,7 +613,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         looks[GroupKind::Blinders.idx()].intensity = 0.0;
         looks[GroupKind::Strobes.idx()].intensity = 0.0;
         cues.retain(|c| c.time < t - 0.05);
-        let mut c = Cue { time: t, name: crate::i18n::ts("Colpo finale").to_string(), fade: 0.0, looks: layout.looks(&looks, salt(cues.len())), channels: vec![] };
+        let mut c = Cue { time: t, name: crate::i18n::ts("Colpo finale").to_string(), fade: 0.0, looks: layout.looks(&looks, salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false };
         c.fix(layout.slots);
         cues.push(c);
         let mut end = Cue::blank(t + 0.3, crate::i18n::ts("Buio finale"));
@@ -652,8 +740,7 @@ pub fn claude_prompt(song: &Song, project: &Project, catalog: &[FixtureDef]) -> 
             ColorMood::Warm => "warm tones only (reds, oranges, ambers, golds) for the whole song",
             ColorMood::Cold => "cold tones only (blues, cyans, ice, violets) for the whole song",
             ColorMood::Neon => "neon tones (magenta, cyan, violet) for the whole song",
-            ColorMood::RedBlue => "red and blue together for the whole song (e.g. red backlight and blue moving heads, alternating red/blue, swapping between parts)",
-            ColorMood::Mixed => "free: different palettes for the parts (e.g. cold verses, warmer choruses); red and blue together suits energetic rock",
+            ColorMood::Mixed => "free: different palettes for the parts (e.g. cold verses, warmer choruses); in the energetic parts of a rock song red and blue beams together work well",
             _ => "contrast: cold tones in verses and calm parts, warm tones in the choruses",
         },
         "rig_groups": groups,
@@ -671,7 +758,7 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - "time" in seconds from the song start; place cues on beats (beat length = 60/bpm s, first downbeat at first_downbeat_s). If "tempo_changes" is true the tempo is not steady: bpm is only an average and there is no beat grid, so place cues at the section starts, accents and stops instead (and change looks inside long sections at musically sensible times).
 - Use at least one cue per section and change looks every 8 bars inside long sections; between 10 and 60 cues.
 - "name": short {lang} name (e.g. {ex}).
-- "fade": seconds of crossfade into the cue (0.05 for punchy changes, 1-3 for calm ones).
+- "fade": seconds of crossfade into the cue (0.05 for punchy changes, 1-3 for calm ones). Optional "fade_out": seconds before the next cue in which this one already starts to fade into it (one smooth crossfade together with the next cue's "fade"); leave it out for changes on the beat.
 - GROUP keys: only the "key" of the groups listed in rig_groups ({gk}). "type" tells what a group is for; when several groups have the same type (e.g. wash and spot moving heads both at the back), give them different but matching looks (other colours of the palette, complementary movements).
 - LOOK = {{"intensity":0..1,"colors":[[r,g,b],...1-3 colors 0-255],"effect":E,"rate":beats per effect cycle (0.25-16),"movement":M,"move_size":0..1,"move_rate":beats per movement cycle (1-32),"tilt":degrees from vertical towards the audience (-30..80),"spread":0..1 phase spread between fixtures,"strobe":0..1 (0 = off),"mirror":true/false (moving heads on the left side do the movement mirrored, for symmetric looks),"color_spread":"Same"|"Alternate"|"Mirror" (how the colours go to the lights of the group from left to right: all the first colour; one after the other; symmetric with the first colour on the outer lights)}}
 - E is one of {eff}; M is one of {mov} (movement only matters for moving heads).
@@ -681,6 +768,7 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - Put a Blackout on every stop and a Blinder on the hit right after a stop; a Blinder on a chorus downbeat only when the energy really jumps. Do not overuse strobe.
 - "Flash" ONLY on the times in isolated_drum_hits_s (drum hits standing alone in a quiet moment) and on final_ringing_hit if present (then light everything at full on that hit and fade to black for as long as it rings). Never a Flash on ordinary accents or during the song.
 - Colours: follow colour_family for the whole song (vary the shades from part to part, but stay in that family).
+- Groups of the same type (e.g. wash and spot moving heads both at the back) must have clearly different colours, so they are easy to tell apart (e.g. red and blue, blue and white, magenta and cyan); only some calm scenes may keep them alike.
 - Intensity: lights that are on are at full intensity (1.0). Only calm parts (a quiet intro or outro, a break, a soft verse) may be softer (0.5-0.75); never a chorus or an energetic part below 1.0. Use round values (two decimals at most). Groups that should be dark get 0: in calm parts some non-essential groups (some moving heads, LED bars, extras) can be off for a lighter picture, but keep the front wash and the backlight on.
 - Match energy: calm sections = slow breath/circles, saturated deep colors, softer intensity; big choruses = brighter colors, bigger and faster moving-head movements, white beams.
 - IMPORTANT: PARs, front wash and LED bars must normally stay steady ("Static", or "Breath" in calm parts). Do NOT make them follow the kick/snare or pulse on the beat: for a rock/pop band that looks like a disco. Use "Snare", "Pulse" or "Chase" only rarely: on a real drum roll or a short transition (last bar before a new part), or for clearly dance/electronic songs.
@@ -830,6 +918,7 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
         let mut cue = Cue::blank(t, c.get("name").and_then(|x| x.as_str()).unwrap_or("Cue"));
         cue.fix(layout.slots);
         cue.fade = c.get("fade").and_then(|x| x.as_f64()).unwrap_or(0.3).clamp(0.0, 10.0);
+        cue.fade_out = c.get("fade_out").and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, 10.0);
         if let Some(obj) = c.get("looks").and_then(|l| l.as_object()) {
             for (k, lv) in obj {
                 // "g4" = group 4; a kind name ("HeadsBack") = every group of that kind
@@ -867,7 +956,7 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
             HitKind::Flash
         };
         let d = h.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.2).clamp(0.02, 8.0);
-        hits.push(Hit { time: t, kind, duration: d });
+        hits.push(Hit::new(t, kind, d));
     }
     cues.sort_by(|x, y| x.time.total_cmp(&y.time));
     hits.sort_by(|x, y| x.time.total_cmp(&y.time));
@@ -922,8 +1011,8 @@ mod tests {
         let g = p.add_group("Spot dietro".into(), GroupKind::HeadsBack);
         p.fixtures.iter_mut().find(|f| f.id == back[1]).unwrap().group = g;
         let layout = Layout::of(&p, &crate::catalog::builtin());
-        let pals = Pals { cool: COLD[0], verse: WARM[1], chorus: NEON[0], other: COLD[3], front: WARM_WHITE };
-        let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.7, &pals, 0, false), 1);
+        let pals = Pals { cool: COLD[0], verse: WARM[1], chorus: NEON[0], other: COLD[3], front: WARM_WHITE, red_blue: false };
+        let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.7, &pals, 0, false), 1, &pals);
         assert_eq!(looks.len(), p.look_slots());
         let (a, b) = (&looks[GroupKind::HeadsBack.idx()], &looks[g as usize]);
         assert!(a.intensity > 0.0 && a.intensity == b.intensity);
@@ -939,12 +1028,12 @@ mod tests {
         let layout = Layout::of(&p, &crate::catalog::builtin());
         let wheel = crate::catalog::builtin().into_iter().find(|d| d.id == "head-spot-11").unwrap().color_wheel;
         assert!(!wheel.is_empty());
-        let pals = Pals { cool: COLD[0], verse: WARM[1], chorus: NEON[0], other: COLD[3], front: WARM_WHITE };
+        let pals = Pals { cool: COLD[0], verse: WARM[1], chorus: NEON[0], other: COLD[3], front: WARM_WHITE, red_blue: false };
         let mut gobos = std::collections::BTreeSet::new();
         let mut spreads = std::collections::HashSet::new();
         for salt in 0..40u64 {
             for (kind, i, dance) in [(SectionKind::Chorus, 0.9, false), (SectionKind::Verse, 0.3, true), (SectionKind::Break, 0.2, false)] {
-                let looks = layout.looks(&section_looks(kind, i, &pals, salt as usize, dance), rnd(1, salt));
+                let looks = layout.looks(&section_looks(kind, i, &pals, salt as usize, dance), rnd(1, salt), &pals);
                 for g in &p.groups {
                     let l = &looks[g.id as usize];
                     match g.kind {
@@ -1041,9 +1130,57 @@ mod tests {
         // automatic: energetic rock is warm, a ballad is cold
         let mut a = song.analysis.clone().unwrap();
         a.character = "Rock / energico".into();
-        assert!(matches!(auto_mood(Some(&a), "x"), ColorMood::Warm | ColorMood::RedBlue));
+        assert_eq!(auto_mood(Some(&a)), ColorMood::Warm);
         a.character = "Ballad / tranquillo".into();
-        assert_eq!(auto_mood(Some(&a), "x"), ColorMood::Cold);
+        assert_eq!(auto_mood(Some(&a)), ColorMood::Cold);
         assert_eq!(Song::new("x", 0).mood, ColorMood::Mixed, "mixed colours by default");
+    }
+
+    #[test]
+    fn washes_and_spots_of_the_same_kind_stand_apart() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        // washes and spots at the back, as two groups of the same kind
+        let back: Vec<u32> = p.fixtures.iter().filter(|f| f.group == GroupKind::HeadsBack.idx() as u32).map(|f| f.id).collect();
+        let g = p.add_group("Spot dietro".into(), GroupKind::HeadsBack);
+        p.fixtures.iter_mut().find(|f| f.id == back[1]).unwrap().group = g;
+        let layout = Layout::of(&p, &crate::catalog::builtin());
+        let wash = GroupKind::HeadsBack.idx();
+        let mut song = song_with_hits();
+        for mood in ColorMood::ALL {
+            for name in ["a", "b", "c", "d"] {
+                song.mood = mood;
+                song.name = name.into();
+                let pals = palettes(&song);
+                for var in 0..6 {
+                    for salt in 0..5u64 {
+                        let looks = layout.looks(&section_looks(SectionKind::Chorus, 0.9, &pals, var, false), rnd(7, salt), &pals);
+                        let (a, b) = (looks[wash].colors[0], looks[g as usize].colors[0]);
+                        assert!(colour_distance(a, b) >= 0.4, "{mood:?} {name}: {a:?} and {b:?} look alike");
+                    }
+                }
+            }
+        }
+        assert!(colour_distance([255, 0, 0], [0, 40, 255]) > 0.6 && colour_distance([30, 80, 255], [0, 110, 255]) < 0.2);
+    }
+
+    #[test]
+    fn energetic_rock_puts_red_and_blue_beams_together() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let layout = Layout::of(&p, &crate::catalog::builtin());
+        let mut song = song_with_hits();
+        song.analysis.as_mut().unwrap().character = "Rock / energico".into();
+        let has_rb = |song: &Song| {
+            let (cues, _) = generate(song, &layout);
+            cues.iter().any(|c| {
+                let cols: Vec<[u8; 3]> = c.looks.iter().filter(|l| l.intensity > 0.0).flat_map(|l| l.colors.clone()).collect();
+                cols.iter().any(|x| x[0] > 200 && x[1] < 60 && x[2] < 60) && cols.iter().any(|x| x[2] > 200 && x[0] < 60)
+            })
+        };
+        assert!(has_rb(&song), "mixed colours: red and blue in an energetic rock scene");
+        song.mood = ColorMood::Warm;
+        let (cues, _) = generate(&song, &layout);
+        assert!(cues.iter().all(|c| c.looks[GroupKind::BackWash.idx()].colors.iter().all(|x| x[0] >= x[2])), "warm tones stay warm");
     }
 }

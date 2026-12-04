@@ -15,7 +15,7 @@ pub enum SecAct {
 /// all warm... It is used by the next generation.
 pub fn mood_combo(ui: &mut egui::Ui, song: &mut Song, id: &str) {
     let shown = if song.mood == ColorMood::Auto {
-        t(&format!("Secondo il mood del brano ({})", crate::autoshow::auto_mood(song.analysis.as_ref(), &song.name).label().to_lowercase()))
+        t(&format!("Secondo il mood del brano ({})", crate::autoshow::auto_mood(song.analysis.as_ref()).label().to_lowercase()))
     } else {
         song.mood.label().to_string()
     };
@@ -26,7 +26,7 @@ pub fn mood_combo(ui: &mut egui::Ui, song: &mut Song, id: &str) {
         }
     })
     .response
-    .on_hover_text(ts("Colori dello show generato: misti (tavolozze diverse per le parti), oppure tutto il brano sui toni freddi, sui toni caldi, rosso e blu… «Secondo il mood» sceglie una famiglia in base al carattere del brano. Vale dalla prossima generazione."));
+    .on_hover_text(ts("Colori dello show generato: misti (tavolozze diverse per le parti), oppure tutto il brano sui toni freddi, sui toni caldi… «Secondo il mood» sceglie una famiglia in base al carattere del brano. Vale dalla prossima generazione."));
 }
 
 impl App {

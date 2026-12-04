@@ -189,6 +189,8 @@ pub enum ColorMood {
     /// Different palettes for the parts (cold verses, warmer choruses…), by the character of
     /// the song: colourful.
     #[default]
+    // "RedBlue" was a mode of its own for a while: now red and blue are a rule of the mixed colours
+    #[serde(alias = "RedBlue")]
     Mixed,
     /// One family of tones for the whole song, chosen from its character.
     Auto,
@@ -196,8 +198,6 @@ pub enum ColorMood {
     Cold,
     /// Reds, oranges, ambers.
     Warm,
-    /// Red and blue together (a classic for energetic rock).
-    RedBlue,
     /// Cold verses, warm choruses.
     Contrast,
     /// Magenta, cyan, violet.
@@ -205,14 +205,13 @@ pub enum ColorMood {
 }
 
 impl ColorMood {
-    pub const ALL: [ColorMood; 7] = [ColorMood::Mixed, ColorMood::Auto, ColorMood::Cold, ColorMood::Warm, ColorMood::RedBlue, ColorMood::Contrast, ColorMood::Neon];
+    pub const ALL: [ColorMood; 6] = [ColorMood::Mixed, ColorMood::Auto, ColorMood::Cold, ColorMood::Warm, ColorMood::Contrast, ColorMood::Neon];
     pub fn label(self) -> &'static str {
         match self {
             ColorMood::Mixed => ts("Misti"),
             ColorMood::Auto => ts("Secondo il mood del brano"),
             ColorMood::Cold => ts("Toni freddi"),
             ColorMood::Warm => ts("Toni caldi"),
-            ColorMood::RedBlue => ts("Rosso e blu"),
             ColorMood::Contrast => ts("Contrasto (strofe fredde, ritornelli caldi)"),
             ColorMood::Neon => ts("Neon"),
         }
@@ -262,6 +261,46 @@ pub struct Hit {
     pub time: f64,
     pub kind: HitKind,
     pub duration: f64,
+    /// Seconds the hit takes to rise at its start, and to die out at its end (both inside
+    /// `duration`). 0 = at once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_in: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: f64,
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+impl Hit {
+    pub fn new(time: f64, kind: HitKind, duration: f64) -> Hit {
+        Hit { time, kind, duration, fade_in: 0.0, fade_out: 0.0 }
+    }
+    /// How much of the hit there is at `dt` seconds from its start (0..1), with its fades.
+    /// Without a fade out the light dies out quickly after the end (a lamp cooling).
+    pub fn envelope(&self, dt: f64) -> f32 {
+        if dt < 0.0 {
+            return 0.0;
+        }
+        let d = self.duration.max(0.01);
+        let (fi, fo) = (self.fade_in.clamp(0.0, d), self.fade_out.clamp(0.0, d));
+        let rise = if fi > 0.0 { (dt / fi).min(1.0) } else { 1.0 };
+        if self.fade_out > 0.0 {
+            if dt >= d {
+                return 0.0;
+            }
+            let fall = ((d - dt) / fo).min(1.0);
+            return (rise * fall) as f32;
+        }
+        // a blackout is dark for all its length and stops at once
+        if self.kind == HitKind::Blackout {
+            return if dt < d { rise as f32 } else { 0.0 };
+        }
+        // short tail: blinders fade like a hot lamp, flashes stop almost at once
+        let tail = if self.kind == HitKind::Blinder { 0.2 } else { 0.06 };
+        (if dt < d { rise * (1.0 - 0.2 * dt / d) } else { (-(dt - d) / tail).exp() * 0.8 }) as f32
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -309,7 +348,7 @@ impl Song {
     /// Where the show ends: the end of the audio, or later when scenes or hits go on after it.
     pub fn show_end(&self) -> f64 {
         let audio = self.duration();
-        let last = self.cues.iter().map(|c| c.time + c.fade).chain(self.hits.iter().map(|h| h.time + h.duration)).fold(0.0, f64::max);
+        let last = self.cues.iter().map(|c| c.time + c.fade + c.fade_out).chain(self.hits.iter().map(|h| h.time + h.duration)).fold(0.0, f64::max);
         if last > audio - 0.01 {
             last + 2.0
         } else {

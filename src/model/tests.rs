@@ -203,3 +203,11 @@ fn the_prism_of_a_scene_goes_to_the_right_dmx_values() {
     // a PAR has nothing to do
     assert!(crate::catalog::builtin().iter().find(|d| !d.has_prism()).unwrap().prism_dmx(true, 1.0).is_empty());
 }
+
+#[test]
+fn an_old_red_and_blue_song_opens_with_mixed_colours() {
+    let mut v = serde_json::to_value(Song::new("x", 0)).unwrap();
+    v["mood"] = "RedBlue".into();
+    let s: Song = serde_json::from_value(v).unwrap();
+    assert_eq!(s.mood, ColorMood::Mixed);
+}

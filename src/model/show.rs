@@ -154,6 +154,10 @@ pub struct GroupLook {
     pub prism_rotate: f32,
 }
 
+fn is_zero_f64(x: &f64) -> bool {
+    *x == 0.0
+}
+
 fn is_zero_f32(x: &f32) -> bool {
     *x == 0.0
 }
@@ -195,7 +199,16 @@ pub struct CueChannel {
 pub struct Cue {
     pub time: f64,
     pub name: String,
+    /// Fade in: seconds after its start to reach the scene from the one before.
     pub fade: f64,
+    /// Fade out: seconds before the next scene starts in which this one already starts to
+    /// fade into it (with its fade in: one crossfade). The last scene fades to dark.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub fade_out: f64,
+    /// No scene here: everything dark until the next scene, the moving heads already moving
+    /// to where the next scene wants them (with its gobo, colour wheel, prism ready).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dark: bool,
     /// One look per group id.
     pub looks: Vec<GroupLook>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -204,7 +217,7 @@ pub struct Cue {
 
 impl Cue {
     pub fn blank(time: f64, name: &str) -> Cue {
-        Cue { time, name: name.to_string(), fade: 0.3, looks: vec![GroupLook::default(); GroupKind::ALL.len()], channels: vec![] }
+        Cue { time, name: name.to_string(), fade: 0.3, fade_out: 0.0, dark: false, looks: vec![GroupLook::default(); GroupKind::ALL.len()], channels: vec![] }
     }
     /// One look per group slot (`Project::look_slots`), no empty colour lists.
     pub fn fix(&mut self, slots: usize) {

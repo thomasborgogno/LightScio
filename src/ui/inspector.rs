@@ -183,8 +183,25 @@ impl App {
             });
             ui.horizontal(|ui| {
                 ui.label(ts("Durata (s)"));
-                ui.add(egui::Slider::new(&mut h.duration, 0.02..=4.0).logarithmic(true));
+                ui.add(egui::Slider::new(&mut h.duration, 0.02..=8.0).logarithmic(true).fixed_decimals(2));
             });
+            let d = h.duration;
+            ui.horizontal(|ui| {
+                ui.label(ts("Fade in (s)"));
+                ui.add(egui::Slider::new(&mut h.fade_in, 0.0..=d).fixed_decimals(2)).on_hover_text(ts("Quanto ci mette il colpo a salire, dall'inizio."));
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Fade out (s)"));
+                ui.add(egui::Slider::new(&mut h.fade_out, 0.0..=d).fixed_decimals(2)).on_hover_text(ts("Quanto ci mette il colpo a spegnersi, prima della fine. Fade in e fade out stanno dentro la durata."));
+            });
+            // the fades stay inside the hit
+            if h.fade_in + h.fade_out > h.duration {
+                if h.fade_in != before.fade_in {
+                    h.fade_out = (h.duration - h.fade_in).max(0.0);
+                } else {
+                    h.fade_in = (h.duration - h.fade_out).max(0.0);
+                }
+            }
             ui.label(match h.kind {
                 HitKind::Blinder => ts("Gli accecatori sparano al massimo e poi si spengono rapidamente."),
                 HitKind::Strobe => ts("Gli strobo (o i PAR, se non ci sono strobo) lampeggiano per la durata."),
@@ -273,8 +290,14 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(ts("Dissolvenza (s)"));
-                ui.add(egui::Slider::new(&mut c.fade, 0.0..=8.0));
+                ui.label(ts("Fade in (s)"));
+                ui.add(egui::Slider::new(&mut c.fade, 0.0..=8.0).fixed_decimals(2))
+                    .on_hover_text(ts("Dopo l'inizio della scena: quanto ci mette ad arrivare dalla scena precedente."));
+            });
+            ui.horizontal(|ui| {
+                ui.label(ts("Fade out (s)"));
+                ui.add(egui::Slider::new(&mut c.fade_out, 0.0..=8.0).fixed_decimals(2))
+                    .on_hover_text(ts("Prima dell'inizio della scena successiva: da quando comincia a sfumare in quella. Con il fade in della successiva diventa un'unica dissolvenza incrociata. L'ultima scena sfuma al buio, finendo con l'audio."));
             });
             ui.label(
                 RichText::new(if i <= crate::live::MAX_CUE_NOTE as usize {
@@ -284,6 +307,8 @@ impl App {
                 })
                 .color(Color32::from_rgb(150, 200, 255)),
             );
+            ui.checkbox(&mut c.dark, ts("Buio: nessuna scena"))
+                .on_hover_text(ts("Da qui alla scena successiva tutto spento (i colpi funzionano lo stesso: per esempio flash nel buio). Le teste mobili si preparano già nella posizione della scena successiva, con gobo, ruota colori e prisma pronti."));
             ui.horizontal(|ui| {
                 if ui.button(ts("▶ Da qui")).clicked() {
                     jump = Some(c.time);
@@ -316,7 +341,11 @@ impl App {
                 }
             });
             ui.separator();
-            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism } in &groups {
+            if c.dark {
+                ui.label(RichText::new(ts("Tutto spento fino alla scena successiva: le teste mobili si preparano per quella.")).color(Color32::GRAY));
+            }
+            let dark = c.dark;
+            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism } in groups.iter().filter(|_| !dark) {
                 if *count == 0 && !show_all {
                     continue;
                 }

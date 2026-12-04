@@ -30,7 +30,9 @@ impl App {
             ui.add(egui::Slider::new(&mut self.project.view.track_h, 8.0..=160.0).show_value(false))
                 .on_hover_text(ts("Altezza delle tracce (anche Alt + rotellina sulla timeline)"));
             let si = self.song;
-            ui.menu_button(ts("👁 Tracce"), |ui| {
+            // stays open while ticking the tracks (closes clicking outside)
+            let keep_open = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            egui::containers::menu::MenuButton::new(ts("👁 Tracce")).config(keep_open).ui(ui, |ui| {
                 ui.label(RichText::new(ts("Cosa mostrare (vale per tutto il progetto)")).strong());
                 ui.checkbox(&mut self.project.view.show_energy, ts("Energia"));
                 if let Some(s) = self.project.songs.get_mut(si) {
@@ -273,17 +275,34 @@ impl App {
             if next_x < x0 || x > rect.right() {
                 continue;
             }
-            let col = c.looks.get(color_group).and_then(|l| l.colors.first()).copied().unwrap_or([200, 200, 200]);
+            let col = if c.dark { [70, 70, 80] } else { c.looks.get(color_group).and_then(|l| l.colors.first()).copied().unwrap_or([200, 200, 200]) };
             let r = Rect::from_min_max(pos2(x, y_cue + 3.0), pos2(next_x.max(x + 6.0), y_cue + h_cue - 3.0));
-            painter_c.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(col[0] / 3 + 20, col[1] / 3 + 20, col[2] / 3 + 20, 255));
+            if c.dark {
+                // no scene: dark, with a thin outline
+                painter_c.rect_filled(r, 2.0, Color32::from_rgb(8, 8, 11));
+                painter_c.rect_stroke(r, 2.0, Stroke::new(1.0_f32, Color32::from_rgb(60, 60, 70)), StrokeKind::Inside);
+            } else {
+                painter_c.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(col[0] / 3 + 20, col[1] / 3 + 20, col[2] / 3 + 20, 255));
+            }
             painter_c.rect_filled(Rect::from_min_max(r.min, pos2(x + 4.0, r.max.y)), 1.0, c32(col));
+            // fade in after the start, fade out before the next scene: light slopes
+            let slope = Color32::from_rgba_unmultiplied(col[0], col[1], col[2], 110);
+            if c.fade > 0.06 {
+                let w = (c.fade as f32 * pps).min(r.width());
+                painter_c.add(egui::Shape::convex_polygon(vec![pos2(x, r.bottom()), pos2(x + w, r.top()), pos2(x + w, r.bottom())], slope, Stroke::NONE));
+            }
+            if c.fade_out > 0.0 {
+                let w = (c.fade_out as f32 * pps).min(r.width());
+                painter_c.add(egui::Shape::convex_polygon(vec![pos2(r.right() - w, r.top()), pos2(r.right(), r.bottom()), pos2(r.right() - w, r.bottom())], slope, Stroke::NONE));
+            }
             let selected = self.sel == Sel::Cue(i);
             if selected {
                 painter_c.rect_stroke(r, 2.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 210, 0)), StrokeKind::Inside);
             }
             painter_c.line_segment([pos2(x, y_hit), pos2(x, y_end)], Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(col[0], col[1], col[2], 70)));
             let pc = painter_c.with_clip_rect(r.intersect(content));
-            pc.text(pos2(x.max(x0) + 7.0, r.center().y), egui::Align2::LEFT_CENTER, format!("{} {}", i, c.name), egui::FontId::proportional(11.0), Color32::WHITE);
+            let label = if c.dark { format!("{} {} · {}", i, c.name, ts("buio")) } else { format!("{} {}", i, c.name) };
+            pc.text(pos2(x.max(x0) + 7.0, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.0), if c.dark { Color32::GRAY } else { Color32::WHITE });
             // the whole bar of the scene is clickable
             cue_boxes.push((i, r));
         }
@@ -298,7 +317,25 @@ impl App {
             let wpx = (h.duration as f32 * pps).max(6.0);
             let r = Rect::from_min_max(pos2(x - 3.0, y_hit + 4.0), pos2(x - 3.0 + wpx, y_hit + h_hit - 4.0));
             let c = h.kind.color();
-            painter_c.rect_filled(r, 2.0, c32(c));
+            if h.fade_in > 0.0 || h.fade_out > 0.0 {
+                // the fades as slopes: a faint box with the shape of the light on it
+                painter_c.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 50));
+                let fi = (h.fade_in as f32 * pps).min(r.width());
+                let fo = (h.fade_out as f32 * pps).min(r.width() - fi);
+                painter_c.add(egui::Shape::convex_polygon(
+                    vec![pos2(r.left(), r.bottom()), pos2(r.left() + fi, r.top()), pos2(r.right() - fo, r.top()), pos2(r.right(), r.bottom())],
+                    c32(c),
+                    Stroke::NONE,
+                ));
+            } else {
+                painter_c.rect_filled(r, 2.0, c32(c));
+            }
+            if self.sel == Sel::Hit(i) || self.tl.hit_mode {
+                // the handles to stretch it, at both ends
+                for xh in [r.left() + 1.0, r.right() - 1.0] {
+                    painter_c.line_segment([pos2(xh, r.top() + 2.0), pos2(xh, r.bottom() - 2.0)], Stroke::new(2.0_f32, Color32::from_rgb(255, 210, 0)));
+                }
+            }
             if h.kind == HitKind::Blackout {
                 painter_c.rect_stroke(r, 2.0, Stroke::new(1.0_f32, Color32::GRAY), StrokeKind::Inside);
             }
@@ -339,6 +376,39 @@ impl App {
             }
         }
         let hit_mode = self.tl.hit_mode;
+        // the edges of a hit (a hit selected, or in hit editing): drag them to change the length.
+        // (hit, the left edge); on a short hit the nearer edge wins
+        let sel_hit = match self.sel {
+            Sel::Hit(i) => Some(i),
+            _ => None,
+        };
+        let hit_edge = |p: egui::Pos2| -> Option<(usize, bool)> {
+            let mut best: Option<(usize, bool, f32)> = None;
+            for (i, r) in hit_boxes.iter().rev() {
+                if !(hit_mode || sel_hit == Some(*i)) || p.y < r.top() || p.y > r.bottom() {
+                    continue;
+                }
+                for (left, xe) in [(true, r.left() + 2.0), (false, r.right() - 2.0)] {
+                    let d = (p.x - xe).abs();
+                    if d <= 4.0 && best.map(|b| d < b.2).unwrap_or(true) {
+                        best = Some((*i, left, d));
+                    }
+                }
+            }
+            best.map(|b| (b.0, b.1))
+        };
+        // pointer: stretch on the edges, hand on the body of a hit that can be moved
+        if matches!(self.tl.drag, Some(TlDrag::HitEnd(_) | TlDrag::HitStart(_))) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if matches!(self.tl.drag, Some(TlDrag::Hit(_))) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if let Some(p) = resp.hover_pos() {
+            if hit_edge(p).is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            } else if hit_boxes.iter().any(|(i, r)| (hit_mode || sel_hit == Some(*i)) && r.contains(p)) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+        }
         if let Some(p) = pointer {
             let in_content = p.x >= x0;
             if pressed && in_content {
@@ -371,9 +441,12 @@ impl App {
                         }
                     }
                 } else if p.y < y_en {
-                    if let Some((i, _)) = hit_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
+                    if let Some((i, left)) = hit_edge(p) {
+                        acts.push(Act::Select(Sel::Hit(i)));
+                        acts.push(Act::StartDrag(if left { TlDrag::HitStart(i) } else { TlDrag::HitEnd(i) }, 0.0));
+                    } else if let Some((i, _)) = hit_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
                         acts.push(Act::Select(Sel::Hit(*i)));
-                        if hit_mode {
+                        if hit_mode || sel_hit == Some(*i) {
                             acts.push(Act::StartDrag(TlDrag::Hit(*i), t - song.hits[*i].time));
                         }
                     }
@@ -402,9 +475,8 @@ impl App {
         let hover_tip = pointer.filter(|p| p.x >= x0 && resp.hovered()).map(|p| (p, xt(p.x)));
         if let Some(p) = resp.hover_pos() {
             let near_cue = p.y >= y_cue && p.y < y_hit && cue_boxes.iter().any(|(_, r)| (p.x - r.left()).abs() < 14.0);
-            let near_hit = hit_mode && p.y >= y_hit && p.y < y_en && hit_boxes.iter().any(|(_, r)| r.contains(p));
             let near_bound = p.y >= y_sec && p.y < y_cue && song.sections.iter().skip(1).any(|s| (tx(s.start) - p.x).abs() < 5.0);
-            if near_cue || near_hit || near_bound {
+            if near_cue || near_bound {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
         }
@@ -461,7 +533,7 @@ impl App {
                 Act::TrackZoom(h) => self.project.view.track_h = h,
                 Act::StartDrag(d, grab) => {
                     self.tl.grab = grab;
-                    if matches!(d, TlDrag::Cue(_) | TlDrag::Hit(_) | TlDrag::Boundary(_)) {
+                    if matches!(d, TlDrag::Cue(_) | TlDrag::Hit(_) | TlDrag::HitEnd(_) | TlDrag::HitStart(_) | TlDrag::Boundary(_)) {
                         self.push_undo();
                     }
                     self.tl.drag = Some(d);
@@ -486,6 +558,25 @@ impl App {
                             if let Some(h) = s.hits.get_mut(i) {
                                 let t = t - grab;
                                 h.time = if snap { ana.snap(t, 4.0) } else { t.max(0.0) };
+                            }
+                        }
+                        TlDrag::HitEnd(i) | TlDrag::HitStart(i) => {
+                            if let Some(h) = s.hits.get_mut(i) {
+                                let at = if snap { ana.snap(t, 4.0) } else { t.max(0.0) };
+                                if matches!(d, TlDrag::HitEnd(_)) {
+                                    h.duration = (at - h.time).clamp(0.02, 30.0);
+                                } else {
+                                    // the end stays: the start moves
+                                    let end = h.time + h.duration;
+                                    h.time = at.min(end - 0.02).max(end - 30.0).max(0.0);
+                                    h.duration = end - h.time;
+                                }
+                                // the fades stay inside
+                                if h.fade_in + h.fade_out > h.duration {
+                                    let k = h.duration / (h.fade_in + h.fade_out);
+                                    h.fade_in *= k;
+                                    h.fade_out *= k;
+                                }
                             }
                         }
                         TlDrag::Boundary(i) => {
@@ -514,7 +605,7 @@ impl App {
                                         }
                                     }
                                 }
-                                TlDrag::Hit(i) => {
+                                TlDrag::Hit(i) | TlDrag::HitStart(i) => {
                                     let key = s.hits.get(i).map(|h| (h.time, h.kind));
                                     s.hits.sort_by(|a, b| a.time.total_cmp(&b.time));
                                     if let Some(k) = key {
@@ -554,7 +645,7 @@ impl App {
                         HitKind::Strobe => spb * 2.0,
                         HitKind::Blackout => spb,
                     };
-                    s.hits.push(Hit { time: t, kind, duration });
+                    s.hits.push(Hit::new(t, kind, duration));
                     s.hits.sort_by(|a, b| a.time.total_cmp(&b.time));
                     let j = s.hits.iter().position(|h| h.time == t && h.kind == kind).unwrap_or(0);
                     self.sel = Sel::Hit(j);

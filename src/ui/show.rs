@@ -181,7 +181,7 @@ impl App {
                 ui.menu_button(ts("✨ Genera show"), |ui| {
                     if let Some(song) = self.cur_song_mut() {
                         // colours of the generated show (same choice as in the Songs tab)
-                        let auto = autoshow::auto_mood(song.analysis.as_ref(), &song.name);
+                        let auto = autoshow::auto_mood(song.analysis.as_ref());
                         ui.label(RichText::new(ts("Colori")).color(Color32::GRAY));
                         for m in ColorMood::ALL {
                             let name = if m == ColorMood::Auto { crate::i18n::t(&format!("Secondo il mood del brano ({})", auto.label().to_lowercase())) } else { m.label().to_string() };

@@ -253,6 +253,56 @@ pub fn render(inp: &RenderInput) -> Vec<FxState> {
     render_frame(inp).states
 }
 
+/// The scenes around time t (the scene `cur` is the last one started): (from, to, how far).
+/// None = dark. The crossfade from a scene A to the next B goes from `fade_out` of A before B
+/// starts to `fade` (fade in) of B after it; it never starts before A has finished fading in.
+pub fn crossfade(song: &Song, cur: usize, t: f64) -> (Option<&Cue>, Option<&Cue>, f32) {
+    let c = &song.cues[cur];
+    let window = |a: &Cue, b_time: f64, b_fade: f64| {
+        let s = (b_time - a.fade_out).max((a.time + a.fade).min(b_time)).max(a.time);
+        (s, b_time + b_fade.max(0.0))
+    };
+    let k = |(s, e): (f64, f64)| if e > s { ((t - s) / (e - s)).clamp(0.0, 1.0) as f32 } else { 1.0 };
+    match song.cues.get(cur + 1) {
+        // already fading into the next scene
+        Some(n) if c.fade_out > 0.0 => {
+            let w = window(c, n.time, n.fade);
+            if t >= w.0 {
+                return (Some(c), Some(n), k(w));
+            }
+        }
+        // the last scene fades out to dark, ending with the audio (or after its fade in)
+        None if c.fade_out > 0.0 => {
+            let end = song.duration().max(c.time + c.fade + c.fade_out);
+            let w = ((end - c.fade_out).max(c.time + c.fade), end);
+            if t >= w.0 {
+                return (Some(c), None, k(w));
+            }
+        }
+        _ => {}
+    }
+    // still fading in from the scene before (or from dark)
+    let prev = cur.checked_sub(1).map(|i| &song.cues[i]);
+    let w = match prev {
+        Some(p) => window(p, c.time, c.fade),
+        None => (c.time, c.time + c.fade.max(0.0)),
+    };
+    let kk = k(w);
+    if kk < 1.0 && t >= w.0 {
+        return (prev, Some(c), kk);
+    }
+    (None, Some(c), 1.0)
+}
+
+/// Dark until `next` (the next scene with light, if any): every light off, the moving heads
+/// already aimed (and with gobo, colour wheel and prism set) as `next` wants them at its start.
+fn dark_before(next: Option<&Cue>, lit: &dyn Fn(&Cue, f64) -> Vec<FxState>, rest: &[FxState]) -> Vec<FxState> {
+    match next {
+        Some(n) => lit(n, n.time).into_iter().map(|s| FxState { dim: 0.0, strobe: 0.0, ..s }).collect(),
+        None => rest.iter().map(|s| FxState { dim: 0.0, strobe: 0.0, ..*s }).collect(),
+    }
+}
+
 /// Kinds of channel `read_dmx` turns into the fixture state, so they fade
 /// and mix with the hits; the others exist only as DMX values.
 fn in_state(k: ChannelKind) -> bool {
@@ -295,54 +345,80 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
     }
     let t = inp.t;
     let ana = song.analysis.as_ref();
-    let beat = ana.map(|a| a.beat_at(t)).unwrap_or(t * 2.0);
     // (kind of channel, the fixture has a dimmer) of a hand-set channel
     let chan_info = |id: u32, ch: usize| -> Option<(ChannelKind, bool)> {
         let f = p.fixtures.iter().find(|f| f.id == id)?;
         let d = p.def(inp.catalog, &f.def_id)?;
         Some((d.channels.get(ch)?.kind, d.has(ChannelKind::Dimmer)))
     };
+    // the states a scene gives at time t
+    let off = GroupLook::default();
+    let lit = |cue: &Cue, t: f64| -> Vec<FxState> {
+        let beat = ana.map(|a| a.beat_at(t)).unwrap_or(t * 2.0);
+        let mut v: Vec<FxState> = p
+            .fixtures
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let look = cue.looks.get(f.group as usize).unwrap_or(&off);
+                let def = p.def(inp.catalog, &f.def_id);
+                let aim = look.position.and_then(|id| p.position(id)).and_then(|x| x.aim(f.id));
+                look_state(look, def, f, pos[i].0, pos[i].1, beat, t, ana, aim)
+            })
+            .collect();
+        // the hand-set channels of the scene, as far as the state can show them
+        if !cue.channels.is_empty() {
+            apply_manual_states(p, inp.catalog, &cue_manual(cue), &mut v);
+        }
+        v
+    };
     let ci = song.cues.partition_point(|c| c.time <= t);
+    if ci == 0 {
+        // before the first scene: dark, the heads ready for it
+        out = dark_before(song.cues.iter().find(|c| !c.dark), &lit, &out);
+    }
     if ci > 0 {
-        let cue = &song.cues[ci - 1];
-        let off = GroupLook::default();
-        let compute = |cue: &Cue| -> Vec<FxState> {
-            let mut v: Vec<FxState> = p
-                .fixtures
-                .iter()
-                .enumerate()
-                .map(|(i, f)| {
-                    let look = cue.looks.get(f.group as usize).unwrap_or(&off);
-                    let def = p.def(inp.catalog, &f.def_id);
-                    let aim = look.position.and_then(|id| p.position(id)).and_then(|x| x.aim(f.id));
-                    look_state(look, def, f, pos[i].0, pos[i].1, beat, t, ana, aim)
-                })
-                .collect();
-            // the hand-set channels of the scene, as far as the state can show them
-            if !cue.channels.is_empty() {
-                apply_manual_states(p, inp.catalog, &cue_manual(cue), &mut v);
+        // a scene, or the dark of "no scene": everything off, and the moving heads already where
+        // the next scene wants them, with its gobo, colour and prism ready
+        let compute = |idx: usize| -> Vec<FxState> {
+            let cue = &song.cues[idx];
+            if !cue.dark {
+                return lit(cue, t);
+            }
+            dark_before(song.cues[idx + 1..].iter().find(|c| !c.dark), &lit, &out)
+        };
+        // which two scenes are crossfading, and how far: the fade out of a scene starts before
+        // the next one, its fade in goes on after it; the last scene fades out to dark
+        let (from, to, k) = crossfade(song, ci - 1, t);
+        let index = |c: &Cue| song.cues.iter().position(|x| std::ptr::eq(x, c)).unwrap_or(0);
+        let to_states = to.map(|c| compute(index(c))).unwrap_or_else(|| out.clone());
+        out = if k < 1.0 {
+            // from dark (the start of the song): the heads already ready for the scene
+            let from_states = match from {
+                Some(c) => compute(index(c)),
+                None => dark_before(to.filter(|c| !c.dark), &lit, &out),
+            };
+            let mut v: Vec<FxState> = from_states.iter().zip(&to_states).map(|(a, b)| FxState::lerp(a, b, k)).collect();
+            // fading out into the dark: the heads stay where they are until the light is gone
+            if to.map(|c| c.dark).unwrap_or(true) {
+                for (s, a) in v.iter_mut().zip(&from_states) {
+                    *s = FxState { dim: s.dim, strobe: s.strobe, ..*a };
+                }
             }
             v
-        };
-        let cur = compute(cue);
-        let fade_k = if cue.fade > 0.0 { ((t - cue.time) / cue.fade).clamp(0.0, 1.0) as f32 } else { 1.0 };
-        let prev_cue = if ci >= 2 { Some(&song.cues[ci - 2]) } else { None };
-        out = if fade_k < 1.0 {
-            let prev = prev_cue.map(compute).unwrap_or_else(|| out.clone());
-            prev.iter().zip(&cur).map(|(a, b)| FxState::lerp(a, b, fade_k)).collect()
         } else {
-            cur
+            to_states
         };
         // exact values: once the fade is over (gobos, prisms… switch half way)
-        for c in &cue.channels {
-            if let Some((k, _)) = chan_info(c.fixture, c.ch as usize) {
-                if fade_k >= 1.0 || (!in_state(k) && fade_k >= 0.5) {
+        for c in to.map(|c| c.channels.as_slice()).unwrap_or(&[]) {
+            if let Some((kind, _)) = chan_info(c.fixture, c.ch as usize) {
+                if k >= 1.0 || (!in_state(kind) && k >= 0.5) {
                     exact.values.insert((c.fixture, c.ch as usize), c.value);
                 }
             }
         }
-        if fade_k < 0.5 {
-            for c in prev_cue.map(|c| c.channels.as_slice()).unwrap_or(&[]) {
+        if k < 0.5 {
+            for c in from.map(|c| c.channels.as_slice()).unwrap_or(&[]) {
                 if chan_info(c.fixture, c.ch as usize).map(|x| !in_state(x.0)).unwrap_or(false) {
                     exact.values.insert((c.fixture, c.ch as usize), c.value);
                 }
@@ -361,9 +437,13 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
             break;
         }
         if h.kind == HitKind::Blackout && t < h.time + h.duration {
+            // with fades the light goes down and comes back smoothly
+            let k = h.envelope(t - h.time);
             for s in &mut out {
-                s.dim = 0.0;
-                s.strobe = 0.0;
+                s.dim *= 1.0 - k;
+                if k > 0.5 {
+                    s.strobe = 0.0;
+                }
             }
             hit.iter_mut().for_each(|x| *x = true);
         }
@@ -373,9 +453,7 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
             break;
         }
         let dt = t - h.time;
-        // short tail: blinders fade like a hot lamp, flashes stop almost at once
-        let tail = if h.kind == HitKind::Blinder { 0.2 } else { 0.06 };
-        let env = if dt < h.duration { 1.0 - 0.2 * (dt / h.duration.max(0.01)) as f32 } else { (-(dt - h.duration) / tail).exp() as f32 * 0.8 };
+        let env = h.envelope(dt);
         if env < 0.02 {
             continue;
         }
@@ -402,7 +480,7 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
                     let has = kinds.contains(&GroupKind::Strobes);
                     for (i, k) in kinds.iter().enumerate() {
                         if !wheel[i] && (*k == GroupKind::Strobes || (!has && matches!(k, GroupKind::BackWash | GroupKind::FrontWash))) {
-                            out[i].dim = 1.0;
+                            out[i].dim = if h.fade_in > 0.0 || h.fade_out > 0.0 { env.min(1.0) } else { 1.0 };
                             out[i].strobe = 1.0;
                             out[i].rgb = [1.0, 1.0, 1.0];
                             hit[i] = true;
@@ -856,7 +934,7 @@ mod tests {
         assert_eq!(u[6], 77);
         assert_eq!(&u[7..11], &[255, 255, 0, 0]);
         // a blackout hit darkens the hand-set dimmer too, the other channels stay
-        s.hits.push(Hit { time: 2.0, kind: HitKind::Blackout, duration: 1.0 });
+        s.hits.push(Hit::new(2.0, HitKind::Blackout, 1.0));
         let u = frame_at(&p, &cat, &s, 2.5);
         assert_eq!(u[0], 0);
         assert_eq!(u[6], 77);
@@ -1029,13 +1107,13 @@ mod tests {
         p.fixtures[1].def_id = "wheel-spot".into();
         let look = look_with(|l| l.colors = vec![[255, 0, 0]]);
         for kind in [HitKind::Flash, HitKind::Blinder, HitKind::Strobe] {
-            let s = one_light_song(vec![(0, look.clone())], vec![Hit { time: 0.5, kind, duration: 1.0 }]);
+            let s = one_light_song(vec![(0, look.clone())], vec![Hit::new(0.5, kind, 1.0)]);
             let quiet = render(&RenderInput { project: &p, catalog: &cat, song: Some(&one_light_song(vec![(0, look.clone())], vec![])), t: 1.0, blackout: false, identify: None, master: 1.0 });
             let hit = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
             assert_eq!(hit[1], quiet[1], "{kind:?}: the wheel spot is untouched");
         }
         // a flash does change the PAR
-        let s = one_light_song(vec![(0, look.clone())], vec![Hit { time: 0.5, kind: HitKind::Flash, duration: 1.0 }]);
+        let s = one_light_song(vec![(0, look.clone())], vec![Hit::new(0.5, HitKind::Flash, 1.0)]);
         let hit = render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
         assert!(hit[0].rgb != [1.0, 0.0, 0.0]);
     }
@@ -1063,5 +1141,99 @@ mod tests {
         let s = one_light_song(vec![(0, look_with(|_| {}))], vec![]);
         let f = render_frame(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t: 1.0, blackout: false, identify: None, master: 1.0 });
         assert_eq!(f.states[0].gobo, None);
+    }
+
+    #[test]
+    fn fade_out_and_fade_in_make_one_crossfade() {
+        let mut s = Song::new("x", 0);
+        s.analysis = Some(Analysis { bpm: 120.0, beats_per_bar: 4, duration: 30.0, ..Default::default() });
+        let mut a = Cue::blank(0.0, "A");
+        a.fade = 0.0;
+        a.fade_out = 2.0;
+        let mut b = Cue::blank(10.0, "B");
+        b.fade = 2.0;
+        s.cues = vec![a, b];
+        let name = |x: Option<&Cue>| x.map(|c| c.name.clone()).unwrap_or("buio".into());
+        let at = |s: &Song, t: f64| {
+            let ci = s.cues.partition_point(|c| c.time <= t);
+            let (f, to, k) = crossfade(s, ci - 1, t);
+            (name(f), name(to), (k * 100.0).round() / 100.0)
+        };
+        assert_eq!(at(&s, 5.0).2, 1.0, "A steady");
+        assert_eq!(at(&s, 5.0).1, "A");
+        assert_eq!(at(&s, 8.0), ("A".into(), "B".into(), 0.0), "the crossfade starts 2 s before B");
+        assert_eq!(at(&s, 10.0), ("A".into(), "B".into(), 0.5));
+        assert_eq!(at(&s, 11.0), ("A".into(), "B".into(), 0.75));
+        assert_eq!(at(&s, 12.5), ("buio".into(), "B".into(), 1.0));
+        // the last scene fades out to dark, ending with the audio
+        s.cues[1].fade_out = 4.0;
+        assert_eq!(at(&s, 25.0).1, "B");
+        assert_eq!(at(&s, 28.0), ("B".into(), "buio".into(), 0.5));
+        // without fades: a cut on the start of the scene
+        s.cues[0].fade_out = 0.0;
+        s.cues[1].fade = 0.0;
+        assert_eq!(at(&s, 9.99).1, "A");
+        assert_eq!(at(&s, 10.0), ("buio".into(), "B".into(), 1.0));
+    }
+
+    #[test]
+    fn hits_rise_and_die_out_with_their_fades() {
+        let mut h = Hit::new(0.0, HitKind::Flash, 2.0);
+        assert_eq!(h.envelope(0.0), 1.0, "without fades: at once");
+        assert!(h.envelope(2.3) < 0.01, "and gone quickly after the end");
+        h.fade_in = 0.5;
+        h.fade_out = 1.0;
+        assert_eq!(h.envelope(0.25), 0.5);
+        assert_eq!(h.envelope(0.8), 1.0);
+        assert_eq!(h.envelope(1.5), 0.5);
+        assert_eq!(h.envelope(2.0), 0.0, "the fade out ends with the hit");
+        // a blackout with fades dims the light down and back
+        let (p, cat) = rig();
+        let look = GroupLook { intensity: 1.0, ..GroupLook::default() };
+        let mut bo = Hit::new(1.0, HitKind::Blackout, 2.0);
+        bo.fade_in = 1.0;
+        let s = one_light_song(vec![(0, look)], vec![bo]);
+        let r = |t| render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t, blackout: false, identify: None, master: 1.0 });
+        assert!((r(1.5)[0].dim - 0.5).abs() < 0.05, "half way down: {}", r(1.5)[0].dim);
+        assert_eq!(r(2.5)[0].dim, 0.0);
+    }
+
+    #[test]
+    fn without_a_scene_it_is_dark_and_the_heads_get_ready() {
+        let mut p = Project::default();
+        p.custom_defs.push(FixtureDef { id: "gobo-spot".into(), ..gobo_spot() });
+        p.fixtures.push(FixtureInstance { id: 1, def_id: "gobo-spot".into(), name: "s".into(), address: 1, group: 0, ..Default::default() });
+        // and a PAR (flashes leave the colour-wheel spots alone)
+        let cat = crate::catalog::builtin();
+        let par = cat.iter().find(|d| d.kind == FixtureKind::Par).unwrap().id.clone();
+        p.fixtures.push(FixtureInstance { id: 2, def_id: par, name: "p".into(), address: 100, group: 0, ..Default::default() });
+        let scene = |time: f64, tilt: f32, gobo: u32| {
+            let mut c = Cue::blank(time, "s");
+            c.fade = 0.0;
+            c.looks[0] = GroupLook { intensity: 1.0, tilt, movement: Movement::Still, gobo: Some(gobo), ..GroupLook::default() };
+            c
+        };
+        let mut s = Song::new("x", 0);
+        s.analysis = Some(Analysis { bpm: 120.0, beats_per_bar: 4, duration: 60.0, ..Default::default() });
+        let mut dark = Cue::blank(20.0, "buio");
+        dark.dark = true;
+        s.cues = vec![scene(10.0, 10.0, 1), dark, scene(30.0, 70.0, 2)];
+        s.hits = vec![Hit::new(25.0, HitKind::Flash, 0.5)];
+        let at = |s: &Song, t: f64| render(&RenderInput { project: &p, catalog: &cat, song: Some(s), t, blackout: false, identify: None, master: 1.0 });
+        // before the first scene: off, aimed and with the gobo of the first scene
+        let st = at(&s, 5.0)[0];
+        assert_eq!((st.dim, st.tilt, st.gobo), (0.0, 10.0, Some((0, 1))));
+        assert_eq!(at(&s, 15.0)[0].dim, 1.0);
+        // the dark zone: off, already as the next scene wants it
+        let st = at(&s, 22.0)[0];
+        assert_eq!((st.dim, st.tilt, st.gobo), (0.0, 70.0, Some((0, 2))));
+        assert_eq!(at(&s, 22.0)[1].dim, 0.0);
+        assert!(at(&s, 25.1)[1].dim > 0.5, "a flash in the dark lights up the PAR");
+        assert_eq!(at(&s, 35.0)[0].dim, 1.0);
+        // fading out into the dark: the head does not move while it is still lit
+        s.cues[0].fade_out = 4.0;
+        let st = at(&s, 19.0)[0];
+        assert!(st.dim > 0.0 && st.dim < 1.0);
+        assert_eq!(st.tilt, 10.0);
     }
 }

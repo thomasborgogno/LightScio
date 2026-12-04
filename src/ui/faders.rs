@@ -114,7 +114,7 @@ impl App {
     fn cue_view_time(&self, i: usize) -> Option<(f64, bool)> {
         let s = self.cur_song()?;
         let c = s.cues.get(i)?;
-        let end = s.cues.get(i + 1).map(|n| n.time).unwrap_or(f64::MAX);
+        let end = s.cues.get(i + 1).map(|n| n.time - c.fade_out).unwrap_or(f64::MAX);
         let now = self.now();
         if now >= c.time && now < end {
             Some((now, true))

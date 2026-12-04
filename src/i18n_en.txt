@@ -937,13 +937,22 @@ Toni freddi ||| Cold tones
 Toni caldi ||| Warm tones
 Contrasto (strofe fredde, ritornelli caldi) ||| Contrast (cold verses, warm choruses)
 Neon ||| Neon
-Colori dello show generato: misti (tavolozze diverse per le parti), oppure tutto il brano sui toni freddi, sui toni caldi, rosso e blu… «Secondo il mood» sceglie una famiglia in base al carattere del brano. Vale dalla prossima generazione. ||| Colours of the generated show: mixed (different palettes for the parts), or the whole song in cold tones, warm tones, red and blue… "By the mood" picks a family from the character of the song. It applies from the next generation.
+Colori dello show generato: misti (tavolozze diverse per le parti), oppure tutto il brano sui toni freddi, sui toni caldi… «Secondo il mood» sceglie una famiglia in base al carattere del brano. Vale dalla prossima generazione. ||| Colours of the generated show: mixed (different palettes for the parts), or the whole song in cold tones, warm tones… "By the mood" picks a family from the character of the song. It applies from the next generation.
 fine audio ||| end of audio
 Colpo finale ||| Final hit
 Misti ||| Mixed
 Secondo il mood del brano ||| By the mood of the song
 Secondo il mood del brano ({}) ||| By the mood of the song ({0})
-Rosso e blu ||| Red and blue
 Inserisce il prisma dei fari del gruppo che ce l'hanno (il fascio si moltiplica). ||| Puts in the prism of the lights of the group that have one (the beam multiplies).
 ferma ||| still
 Velocità di rotazione del prisma: 0 = fermo. ||| Rotation speed of the prism: 0 = still.
+Fade in (s) ||| Fade in (s)
+Fade out (s) ||| Fade out (s)
+Dopo l'inizio della scena: quanto ci mette ad arrivare dalla scena precedente. ||| After the start of the scene: how long it takes to get there from the scene before.
+Prima dell'inizio della scena successiva: da quando comincia a sfumare in quella. Con il fade in della successiva diventa un'unica dissolvenza incrociata. L'ultima scena sfuma al buio, finendo con l'audio. ||| Before the next scene starts: from when it starts fading into it. With the fade in of the next one it becomes one crossfade. The last scene fades to dark, ending with the audio.
+Quanto ci mette il colpo a salire, dall'inizio. ||| How long the hit takes to rise, from its start.
+Quanto ci mette il colpo a spegnersi, prima della fine. Fade in e fade out stanno dentro la durata. ||| How long the hit takes to die out, before its end. Fade in and fade out are inside the length.
+Buio: nessuna scena ||| Dark: no scene
+Da qui alla scena successiva tutto spento (i colpi funzionano lo stesso: per esempio flash nel buio). Le teste mobili si preparano già nella posizione della scena successiva, con gobo, ruota colori e prisma pronti. ||| From here to the next scene everything is off (hits still work: e.g. flashes in the dark). The moving heads already get ready in the position of the next scene, with gobo, colour wheel and prism set.
+Tutto spento fino alla scena successiva: le teste mobili si preparano per quella. ||| Everything off until the next scene: the moving heads get ready for it.
+buio ||| dark
