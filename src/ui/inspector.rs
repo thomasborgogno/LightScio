@@ -271,6 +271,15 @@ impl App {
         let mut release_channels = false;
         let mut edit: Option<(Cue, (f64, String))> = None;
         let faders_on = self.show_cue_faders;
+        let mut regen = false;
+        // groups that have lights, and are not only for hits (blinders, strobes)
+        let lit_groups: Vec<usize> = self
+            .project
+            .groups
+            .iter()
+            .filter(|g| !matches!(g.kind, GroupKind::Blinders | GroupKind::Strobes) && self.project.fixtures.iter().any(|f| f.group == g.id))
+            .map(|g| g.id as usize)
+            .collect();
         {
             let Some(s) = self.cur_song_mut() else { return };
             let ncues = s.cues.len();
@@ -324,6 +333,40 @@ impl App {
                 }
             });
             let _ = ncues;
+            // quick edits of the whole scene
+            if !c.dark {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(ts("Accendi tutto")).on_hover_text(ts("Tutti i gruppi al 100% (accecatori e strobo restano ai colpi)")).clicked() {
+                        for &g in &lit_groups {
+                            if let Some(l) = c.looks.get_mut(g) {
+                                l.intensity = 1.0;
+                            }
+                        }
+                    }
+                    if ui.button(ts("Spegni tutto")).clicked() {
+                        for l in c.looks.iter_mut() {
+                            l.intensity = 0.0;
+                        }
+                    }
+                    if ui.button(ts("✨ Rigenera")).on_hover_text(ts("Nuova proposta del generatore per questa scena, secondo la parte del brano (ogni clic una variante)")).clicked() {
+                        regen = true;
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(ts("Un colore per tutti:")).color(Color32::GRAY));
+                    for col in [[255, 0, 0], [255, 110, 0], [255, 200, 0], [0, 255, 60], [0, 230, 170], [0, 200, 255], [0, 40, 255], [120, 0, 255], [255, 0, 160], [255, 255, 255]] {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+                        ui.painter().rect_filled(r, 3.0, Color32::from_rgb(col[0], col[1], col[2]));
+                        if resp.on_hover_text(ts("Dà questo colore a tutti i gruppi della scena")).clicked() {
+                            for &g in &lit_groups {
+                                if let Some(l) = c.looks.get_mut(g) {
+                                    l.colors = vec![col];
+                                }
+                            }
+                        }
+                    }
+                });
+            }
             // advanced: DMX channels set by hand in this scene
             ui.horizontal_wrapped(|ui| {
                 let on = ui
@@ -345,6 +388,7 @@ impl App {
                 ui.label(RichText::new(ts("Tutto spento fino alla scena successiva: le teste mobili si preparano per quella.")).color(Color32::GRAY));
             }
             let dark = c.dark;
+            let cue_time = c.time;
             for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism } in groups.iter().filter(|_| !dark) {
                 if *count == 0 && !show_all {
                     continue;
@@ -358,10 +402,28 @@ impl App {
                 });
                 let g = gid;
                 egui::CollapsingHeader::new(title).id_salt(("grp", *g)).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
+                    // reset of the group, after a second confirmation
+                    let ask = egui::Id::new(("reset_grp", cue_time.to_bits(), *g));
+                    let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
                     ui.horizontal(|ui| {
                         ui.label(ts("Intensità"));
                         ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0).fixed_decimals(2));
+                        if !asking && ui.small_button("⟲").on_hover_text(ts("Reimposta il gruppo: tutti i valori al predefinito, gruppo spento")).clicked() {
+                            ui.data_mut(|d| d.insert_temp(ask, true));
+                        }
                     });
+                    if asking {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(ts("Reimpostare e spegnere questo gruppo?")).color(Color32::from_rgb(255, 190, 90)));
+                            if ui.button(ts("Sì, reimposta")).clicked() {
+                                *look = GroupLook::default();
+                                ui.data_mut(|d| d.remove::<bool>(ask));
+                            }
+                            if ui.button(ts("Annulla")).clicked() {
+                                ui.data_mut(|d| d.remove::<bool>(ask));
+                            }
+                        });
+                    }
                     if wheel.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(ts("Colori"));
@@ -557,6 +619,17 @@ impl App {
                 if i > 0 && i < s.cues.len() {
                     s.cues[i].looks = s.cues[i - 1].looks.clone();
                     s.cues[i].channels = s.cues[i - 1].channels.clone();
+                }
+            }
+        }
+        if regen {
+            let layout = autoshow::Layout::of(&self.project, &self.catalog);
+            let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+            self.push_undo();
+            if let Some(s) = self.cur_song_mut() {
+                if let Some(t) = s.cues.get(i).map(|c| c.time) {
+                    let looks = autoshow::scene_looks(s, &layout, t, salt);
+                    s.cues[i].looks = looks;
                 }
             }
         }

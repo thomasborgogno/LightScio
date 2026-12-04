@@ -499,6 +499,15 @@ fn vary(l: &GroupLook, var: usize) -> GroupLook {
     l
 }
 
+/// The looks of one new scene at time t, made by the rules for the part of the song there
+/// (a variation chosen by `salt`).
+pub fn scene_looks(song: &Song, layout: &Layout, t: f64, salt: u64) -> Vec<GroupLook> {
+    let pals = palettes(song);
+    let (kind, i) = song.section_at(t).map(|k| (song.sections[k].kind, song.sections[k].intensity)).unwrap_or((SectionKind::Verse, 0.7));
+    let dance = song.analysis.as_ref().map(|a| a.character.starts_with("Dance")).unwrap_or(false);
+    layout.looks(&section_looks(kind, i, &pals, (salt % 6) as usize, dance), rnd(salt, 99), &pals)
+}
+
 /// Build the whole show (cues + hits) from the analysis with built-in rules.
 /// Saved positions are never used: recalling them is up to the user.
 pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
@@ -1108,6 +1117,18 @@ mod tests {
         let mut fading = song.clone();
         fading.analysis.as_mut().unwrap().kicks.extend([51.0, 52.0, 53.0]);
         assert_eq!(final_ringing_hit(fading.analysis.as_ref().unwrap()), None);
+    }
+
+    #[test]
+    fn a_new_scene_from_the_rules_lights_the_rig() {
+        let song = song_with_hits();
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let layout = Layout::of(&p, &crate::catalog::builtin());
+        let looks = scene_looks(&song, &layout, 10.0, 7);
+        assert!(looks.iter().any(|l| l.intensity > 0.0), "some groups are on");
+        // another salt, maybe another variation, but always a valid scene
+        assert_eq!(scene_looks(&song, &layout, 10.0, 8).len(), looks.len());
     }
 
     #[test]

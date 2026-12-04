@@ -65,6 +65,9 @@ pub struct Timeline {
     pub hit_mode: bool,
     /// Offset between the pointer and the start of the dragged item.
     pub grab: f64,
+    /// Shift+click: the selection goes on from the selected part / scene (the first) to this
+    /// one (index of the same kind). Valid only while the first one is still selected.
+    pub range: Option<(Sel, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,6 +139,8 @@ pub struct App {
     pub search: String,
     /// Stop the preview at this time (listening to one part).
     pub play_until: Option<f64>,
+    /// The preview plays this stretch over and over (the selected parts / scenes).
+    pub loop_range: Option<(f64, f64)>,
     /// Play request waiting for the audio to be loaded: (from, until).
     pub pending_play: Option<(f64, Option<f64>)>,
     /// Song whose audio was already loaded automatically once (avoid retry loops).
@@ -316,6 +321,7 @@ impl App {
                 drag: None,
                 hit_mode: false,
                 grab: 0.0,
+                range: None,
             },
             sel_set: Default::default(),
             plan_drag: None,
@@ -332,6 +338,7 @@ impl App {
             ofl_pick: None,
             search: String::new(),
             play_until: None,
+            loop_range: None,
             pending_play: None,
             auto_audio_tried: None,
             waves: Default::default(),
@@ -557,6 +564,13 @@ impl App {
             {
                 app.sel = Sel::Cue(i);
             }
+            // optional: LUCI_LOOP=1 selects three scenes in a row and loops them
+            if std::env::var("LUCI_LOOP").is_ok() {
+                if let Sel::Cue(i) = app.sel {
+                    app.tl.range = Some((app.sel, i + 2));
+                    app.loop_range = app.selected_span().map(|(a, b, _)| (a, b));
+                }
+            }
             // optional: LUCI_CUE_FADERS=1 opens the channels of the shown scene, with one set by hand
             if std::env::var("LUCI_CUE_FADERS").is_ok() {
                 app.show_cue_faders = true;
@@ -590,6 +604,11 @@ impl App {
         let pos = self.now();
         let dur = self.cur_song().map(|s| s.show_end()).unwrap_or(0.0);
         let pos = if pos >= dur - 0.05 { 0.0 } else { pos };
+        // looping: from the start of the loop when outside it
+        let pos = match self.loop_range {
+            Some((a, b)) if pos < a || pos >= b - 0.05 => a,
+            _ => pos,
+        };
         // without audio files on this computer the lights still run (silent show)
         let has_tracks = self
             .cur_song()
@@ -670,6 +689,8 @@ impl App {
         // what belongs to the previous song's view
         self.pending_play = None;
         self.play_until = None;
+        self.loop_range = None;
+        self.tl.range = None;
         self.ed.sel = None;
         self.ed.drag = None;
         self.tl.drag = None;
@@ -840,6 +861,13 @@ impl App {
             self.player.stop();
         }
         if playing && !by_midi {
+            // loop: back to its start at its end
+            if let Some((a, b)) = self.loop_range {
+                if pos >= b {
+                    self.seek(a);
+                }
+                return;
+            }
             let dur = self.cur_song().map(|s| s.show_end()).unwrap_or(0.0);
             if pos > dur + 0.5 || self.play_until.map(|u| pos >= u).unwrap_or(false) {
                 self.pause();

@@ -146,6 +146,9 @@ impl App {
                     ui.separator();
                 }
                 ui.label(RichText::new(t(&self.status)).color(Color32::from_rgb(190, 190, 205)));
+                if self.tab == Tab::Show {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.zoom_controls(ui));
+                }
             });
         });
     }

@@ -22,13 +22,90 @@ enum Act {
 }
 
 impl App {
+    /// The two zooms of the timeline (in the status bar, bottom right).
+    pub fn zoom_controls(&mut self, ui: &mut egui::Ui) {
+        ui.add(egui::Slider::new(&mut self.project.view.track_h, 8.0..=160.0).show_value(false))
+            .on_hover_text(ts("Altezza delle tracce (anche Alt + rotellina sulla timeline)"));
+        ui.label(ts("Zoom ↕ tracce"));
+        ui.add(egui::Slider::new(&mut self.tl.pps, 3.0..=250.0).logarithmic(true).show_value(false)).on_hover_text(ts("Zoom orizzontale (anche Ctrl + rotellina)"));
+        ui.label(ts("Zoom ↔"));
+    }
+
+    /// "✚ Scena": a new scene at the playhead, all off.
+    fn new_scene_button(&mut self, ui: &mut egui::Ui) {
+        let has_song = self.cur_song().is_some();
+        if ui.add_enabled(has_song, egui::Button::new(ts("✚ Scena"))).on_hover_text(ts("Nuova scena al punto di ascolto, con tutto spento")).clicked() {
+            let t = self.now();
+            let t = match self.cur_song().and_then(|s| s.analysis.as_ref()) {
+                Some(a) if self.tl.snap && !a.free_time => a.snap(t, 1.0),
+                _ => t,
+            };
+            self.new_scene(t, false);
+        }
+    }
+
+    /// Add a scene at time t and select it: a copy of the scene playing there, or all off.
+    pub fn new_scene(&mut self, t: f64, copy: bool) {
+        self.push_undo();
+        let slots = self.project.look_slots();
+        let Some(s) = self.cur_song_mut() else { return };
+        let prev = copy.then(|| s.cues.iter().rev().find(|c| c.time <= t).cloned()).flatten();
+        let mut c = match prev {
+            Some(mut c) => {
+                c.fade_out = 0.0;
+                c
+            }
+            None => {
+                let mut c = Cue::blank(t, "");
+                c.fade = 0.05;
+                c
+            }
+        };
+        c.fix(slots);
+        c.time = t;
+        c.name = crate::i18n::t(&format!("Scena {}", s.cues.len() + 1));
+        let name = c.name.clone();
+        s.cues.push(c);
+        s.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let j = s.cues.iter().position(|c| c.time == t && c.name == name).unwrap_or(0);
+        self.sel = Sel::Cue(j);
+        self.tl.range = None;
+    }
+
+    /// The parts or the scenes selected (one, or a sequence with Shift+click): their kind
+    /// (true = scenes) and first / last index.
+    pub fn sel_bounds(&self) -> Option<(bool, usize, usize)> {
+        let (cues, a) = match self.sel {
+            Sel::Section(i) => (false, i),
+            Sel::Cue(i) => (true, i),
+            _ => return None,
+        };
+        let b = match self.tl.range {
+            Some((anchor, b)) if anchor == self.sel => b,
+            _ => a,
+        };
+        Some((cues, a.min(b), a.max(b)))
+    }
+
+    /// The time span of the selected parts / scenes: (from, to, what).
+    pub fn selected_span(&self) -> Option<(f64, f64, String)> {
+        let (cues, a, b) = self.sel_bounds()?;
+        let s = self.cur_song()?;
+        let name = |x: &str, y: &str| if a == b { x.to_string() } else { format!("{x} → {y}") };
+        if cues {
+            let (c0, c1) = (s.cues.get(a)?, s.cues.get(b)?);
+            let end = s.cues.get(b + 1).map(|n| n.time).unwrap_or_else(|| s.show_end());
+            Some((c0.time, end.max(c0.time + 0.1), name(&c0.name, &c1.name)))
+        } else {
+            let (s0, s1) = (s.sections.get(a)?, s.sections.get(b)?);
+            Some((s0.start, s1.end.max(s0.start + 0.1), name(&s0.label, &s1.label)))
+        }
+    }
+
     pub fn timeline_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(ts("Zoom ↔"));
-            ui.add(egui::Slider::new(&mut self.tl.pps, 3.0..=250.0).logarithmic(true).show_value(false));
-            ui.label(ts("Zoom ↕ tracce"));
-            ui.add(egui::Slider::new(&mut self.project.view.track_h, 8.0..=160.0).show_value(false))
-                .on_hover_text(ts("Altezza delle tracce (anche Alt + rotellina sulla timeline)"));
+            self.new_scene_button(ui);
+            ui.separator();
             let si = self.song;
             // stays open while ticking the tracks (closes clicking outside)
             let keep_open = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -84,6 +161,7 @@ impl App {
     }
 
     pub fn timeline(&mut self, ui: &mut egui::Ui, view_h: f32) {
+        let sel_b = self.sel_bounds();
         let Some(song) = self.project.songs.get(self.song) else { return };
         let ana = song.analysis.clone().unwrap_or(Analysis { bpm: 120.0, beats_per_bar: 4, duration: song.duration(), ..Default::default() });
         // room after the audio (and after the last scene): scenes can go on after the end of the track
@@ -199,6 +277,14 @@ impl App {
         // grid
         lanes::draw_grid(&painter_c, &ana, start, view_len, pps, &tx, y_ruler + 1.0, y_ruler + 10.0, y_end);
 
+        // the loop, on the ruler
+        if let Some((a, b)) = self.loop_range {
+            let r = Rect::from_min_max(pos2(tx(a).max(x0), y_ruler), pos2(tx(b).min(rect.right()), y_ruler + 4.0));
+            if r.width() > 0.0 {
+                painter_c.rect_filled(r, 1.0, Color32::from_rgb(90, 200, 255));
+            }
+        }
+
         // sections
         for (i, s) in song.sections.iter().enumerate() {
             let r = Rect::from_min_max(pos2(tx(s.start), y_sec + 2.0), pos2(tx(s.end), y_sec + h_sec - 2.0));
@@ -210,7 +296,7 @@ impl App {
             // intensity bar
             let ir = Rect::from_min_max(pos2(r.left(), r.bottom() - 4.0), pos2(r.left() + r.width() * s.intensity, r.bottom()));
             painter_c.rect_filled(ir, 0.0, Color32::from_rgb(255, 230, 150));
-            if self.sel == Sel::Section(i) {
+            if self.sel == Sel::Section(i) || matches!(sel_b, Some((false, a, b)) if i >= a && i <= b) {
                 painter_c.rect_stroke(r, 3.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 210, 0)), StrokeKind::Inside);
             }
             let txt = if r.width() > 120.0 { format!("{} · {}", s.label, intensity_label(s.intensity)) } else { s.label.clone() };
@@ -295,7 +381,7 @@ impl App {
                 let w = (c.fade_out as f32 * pps).min(r.width());
                 painter_c.add(egui::Shape::convex_polygon(vec![pos2(r.right() - w, r.top()), pos2(r.right(), r.bottom()), pos2(r.right() - w, r.bottom())], slope, Stroke::NONE));
             }
-            let selected = self.sel == Sel::Cue(i);
+            let selected = self.sel == Sel::Cue(i) || matches!(sel_b, Some((true, a, b)) if i >= a && i <= b);
             if selected {
                 painter_c.rect_stroke(r, 2.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 210, 0)), StrokeKind::Inside);
             }
@@ -376,6 +462,7 @@ impl App {
             }
         }
         let hit_mode = self.tl.hit_mode;
+        let shift = ui.input(|i| i.modifiers.shift);
         // the edges of a hit (a hit selected, or in hit editing): drag them to change the length.
         // (hit, the left edge); on a short hit the nearer edge wins
         let sel_hit = match self.sel {
@@ -420,7 +507,7 @@ impl App {
                     // section boundary?
                     let mut done = false;
                     for (i, s) in song.sections.iter().enumerate().skip(1) {
-                        if (tx(s.start) - p.x).abs() < 5.0 {
+                        if !shift && (tx(s.start) - p.x).abs() < 5.0 {
                             acts.push(Act::Select(Sel::Section(i)));
                             acts.push(Act::StartDrag(TlDrag::Boundary(i), 0.0));
                             done = true;
@@ -436,7 +523,7 @@ impl App {
                     if let Some((i, _)) = cue_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
                         acts.push(Act::Select(Sel::Cue(*i)));
                         // drag only from near the start of the scene, so clicks inside the bar just select
-                        if (p.x - tx(song.cues[*i].time)).abs() < 14.0 {
+                        if !shift && (p.x - tx(song.cues[*i].time)).abs() < 14.0 {
                             acts.push(Act::StartDrag(TlDrag::Cue(*i), t - song.cues[*i].time));
                         }
                     }
@@ -505,7 +592,7 @@ impl App {
             }
         }
         ui.label(
-            RichText::new(ts("Clic: posiziona la riproduzione · clic su una scena: selezionala · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕"))
+            RichText::new(ts("Clic: posiziona la riproduzione · clic su una scena: selezionala · Maiusc+clic: seleziona una sequenza (per il loop 🔁) · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕"))
                 .size(10.5)
                 .color(Color32::from_rgb(130, 130, 145)),
         );
@@ -517,10 +604,10 @@ impl App {
                 resp.on_hover_text_at_pointer(tip);
             }
         }
-        self.apply_acts(acts, &ana);
+        self.apply_acts(acts, &ana, shift);
     }
 
-    fn apply_acts(&mut self, acts: Vec<Act>, ana: &Analysis) {
+    fn apply_acts(&mut self, acts: Vec<Act>, ana: &Analysis, shift: bool) {
         let snap = self.tl.snap && self.cur_song().map(|s| s.analysis.is_some()).unwrap_or(false);
         for a in acts {
             match a {
@@ -529,7 +616,17 @@ impl App {
                     self.tl.pps = p;
                 }
                 Act::Seek(t) => self.seek(t),
-                Act::Select(s) => self.sel = s,
+                Act::Select(s) => {
+                    // Shift+click on a part / scene: the selection goes on to it
+                    let same_kind = matches!((self.sel, s), (Sel::Section(_), Sel::Section(_)) | (Sel::Cue(_), Sel::Cue(_)));
+                    match s {
+                        Sel::Section(i) | Sel::Cue(i) if shift && same_kind => self.tl.range = Some((self.sel, i)),
+                        _ => {
+                            self.sel = s;
+                            self.tl.range = None;
+                        }
+                    }
+                }
                 Act::TrackZoom(h) => self.project.view.track_h = h,
                 Act::StartDrag(d, grab) => {
                     self.tl.grab = grab;
@@ -619,21 +716,7 @@ impl App {
                         }
                     }
                 }
-                Act::AddCue(t) => {
-                    self.push_undo();
-                    let slots = self.project.look_slots();
-                    let Some(s) = self.cur_song_mut() else { continue };
-                    let prev = s.cues.iter().rev().find(|c| c.time <= t).cloned();
-                    let mut c = prev.unwrap_or_else(|| Cue::blank(t, ts("Scena")));
-                    c.fix(slots);
-                    c.time = t;
-                    c.name = crate::i18n::t(&format!("Scena {}", s.cues.len() + 1));
-                    let name = c.name.clone();
-                    s.cues.push(c);
-                    s.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
-                    let j = s.cues.iter().position(|c| c.time == t && c.name == name).unwrap_or(0);
-                    self.sel = Sel::Cue(j);
-                }
+                Act::AddCue(t) => self.new_scene(t, true),
                 Act::AddHit(t) => {
                     self.push_undo();
                     let kind = self.tl.add_hit;

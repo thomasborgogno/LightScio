@@ -128,6 +128,24 @@ impl App {
             if ui.button(big("⏹")).on_hover_text(ts("Stop")).clicked() {
                 self.stop();
             }
+            // loop of the selected parts / scenes
+            let span = self.selected_span();
+            let on = self.loop_range.is_some();
+            let tip = ts("Ripete in loop la parte o la scena selezionata. Per una sequenza: seleziona la prima e Maiusc+clic sull'ultima.");
+            let b = ui.add_enabled(on || span.is_some(), egui::Button::selectable(on, big("🔁"))).on_hover_text(tip).on_disabled_hover_text(tip);
+            if b.clicked() {
+                if on {
+                    self.loop_range = None;
+                } else if let Some((a, z, _)) = &span {
+                    self.loop_range = Some((*a, *z));
+                    self.play_range(*a, None);
+                }
+            }
+            if let Some((a, z)) = self.loop_range {
+                ui.label(RichText::new(format!("{}–{}", fmt_time(a), fmt_time(z))).monospace().color(Color32::from_rgb(90, 200, 255)));
+            } else if let Some((_, _, what)) = &span {
+                ui.label(RichText::new(what).color(Color32::GRAY).size(11.0));
+            }
             let t = self.now();
             let (bb, bpm, sec) = match self.cur_song() {
                 Some(s) => (

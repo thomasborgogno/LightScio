@@ -96,7 +96,7 @@ Parti ||| Parts
 Scene (cue) ||| Scenes (cues)
 Colpi ✚ ||| Hits ✚
 Colpi ||| Hits
-Clic: posiziona la riproduzione · clic su una scena: selezionala · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕ ||| Click: set the playhead · click a scene: select it · drag the start of a scene to move it · double click: new scene · Hits: turn on “Edit hits” to add/move them · Ctrl+wheel: zoom ↔ · Alt+wheel: zoom ↕
+Clic: posiziona la riproduzione · clic su una scena: selezionala · Maiusc+clic: seleziona una sequenza (per il loop 🔁) · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕ ||| Click: set the playhead · click a scene: select it · Shift+click: select a sequence (for the 🔁 loop) · drag the start of a scene to move it · double click: new scene · Hits: turn on “Edit hits” to add/move them · Ctrl+wheel: zoom ↔ · Alt+wheel: zoom ↕
 Scena ||| Scene
 Scena {} ||| Scene {0}
 Scena {}: {} ||| Scene {0}: {1}
@@ -956,3 +956,17 @@ Buio: nessuna scena ||| Dark: no scene
 Da qui alla scena successiva tutto spento (i colpi funzionano lo stesso: per esempio flash nel buio). Le teste mobili si preparano già nella posizione della scena successiva, con gobo, ruota colori e prisma pronti. ||| From here to the next scene everything is off (hits still work: e.g. flashes in the dark). The moving heads already get ready in the position of the next scene, with gobo, colour wheel and prism set.
 Tutto spento fino alla scena successiva: le teste mobili si preparano per quella. ||| Everything off until the next scene: the moving heads get ready for it.
 buio ||| dark
+Zoom orizzontale (anche Ctrl + rotellina) ||| Horizontal zoom (also Ctrl + wheel)
+✚ Scena ||| ✚ Scene
+Ripete in loop la parte o la scena selezionata. Per una sequenza: seleziona la prima e Maiusc+clic sull'ultima. ||| Plays the selected part or scene in a loop. For a sequence: select the first one and Shift+click the last one.
+Accendi tutto ||| All on
+Tutti i gruppi al 100% (accecatori e strobo restano ai colpi) ||| Every group at 100% (blinders and strobes stay for the hits)
+Spegni tutto ||| All off
+✨ Rigenera ||| ✨ Regenerate
+Nuova proposta del generatore per questa scena, secondo la parte del brano (ogni clic una variante) ||| A new suggestion of the generator for this scene, from the part of the song (every click a variation)
+Un colore per tutti: ||| One colour for all:
+Dà questo colore a tutti i gruppi della scena ||| Gives this colour to every group of the scene
+Reimposta il gruppo: tutti i valori al predefinito, gruppo spento ||| Reset the group: every value to its default, group off
+Reimpostare e spegnere questo gruppo? ||| Reset and switch off this group?
+Sì, reimposta ||| Yes, reset
+Nuova scena al punto di ascolto, con tutto spento ||| New scene at the playhead, all off
