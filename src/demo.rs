@@ -304,7 +304,7 @@ pub fn demo_tracks() -> Vec<TrackInfo> {
         ("click", "Click", TrackRole::Click),
     ]
     .iter()
-    .map(|(id, name, role)| TrackInfo { path: format!("demo:{id}"), name: crate::i18n::t(name), role: *role, env: vec![], hidden: false })
+    .map(|(id, name, role)| TrackInfo { path: format!("demo:{id}"), name: crate::i18n::t(name), role: *role, env: vec![], hidden: false, muted: false })
     .collect()
 }
 

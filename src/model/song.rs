@@ -85,6 +85,9 @@ pub struct TrackInfo {
     /// Hidden in the timelines.
     #[serde(default)]
     pub hidden: bool,
+    /// Left out of the preview audio (it still counts for the analysis).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
 }
 
 pub const ENV_FPS: f64 = 20.0;

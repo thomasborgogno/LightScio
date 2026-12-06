@@ -77,7 +77,7 @@ impl App {
             .into_iter()
             .map(|p| {
                 let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                TrackInfo { path: p.display().to_string(), role: TrackRole::guess(&name), name, env: vec![], hidden: false }
+                TrackInfo { path: p.display().to_string(), role: TrackRole::guess(&name), name, env: vec![], hidden: false, muted: false }
             })
             .collect()
     }
@@ -164,6 +164,7 @@ impl App {
             let mut add = false;
             let mut tracks_changed = false;
             let mut relink = false;
+            let mut mute_changed = false;
             let mut gen_rules = false;
             let mut gen_claude = false;
             ui.horizontal(|ui| {
@@ -210,17 +211,14 @@ impl App {
                     ui.set_width(left);
                     egui::CollapsingHeader::new(t(&format!("Tracce ({})", song.tracks.len()))).id_salt("tracks_box").default_open(song.analysis.is_none()).show(ui, |ui| {
                         ui.label(
-                            RichText::new(ts("Indica cosa suona ogni traccia: la batteria guida colpi e stacchi, il click (se c'è) dà il tempo esatto ed è escluso dall'ascolto. L'occhio mostra/nasconde la traccia negli editor."))
+                            RichText::new(ts("Indica cosa suona ogni traccia: la batteria guida colpi e stacchi, il click (se c'è) dà il tempo esatto. L'occhio mostra o nasconde la traccia negli editor, l'altoparlante la fa sentire o no nell'anteprima."))
                                 .size(11.0)
                                 .color(Color32::GRAY),
                         );
                         let mut remove = None;
                         egui::Grid::new("tracks").num_columns(5).striped(true).show(ui, |ui| {
                             for (i, t) in song.tracks.iter_mut().enumerate() {
-                                let mut vis = !t.hidden;
-                                if ui.checkbox(&mut vis, "👁").on_hover_text(ts("Mostra la traccia negli editor")).changed() {
-                                    t.hidden = !vis;
-                                }
+                                ui.horizontal(|ui| mute_changed |= crate::ui::lanes::track_toggles(ui, t));
                                 ui.label(RichText::new(&t.name).color(crate::ui::lanes::role_color(t.role)));
                                 egui::ComboBox::from_id_salt(("role", i)).selected_text(t.role.label()).show_ui(ui, |ui| {
                                     for r in TrackRole::ALL {
@@ -303,6 +301,9 @@ impl App {
                 self.relink_dialog();
             }
             self.apply_midi_act(si, midi_act);
+            if mute_changed {
+                self.start_remix(si);
+            }
             if analyze {
                 self.start_load(si, true);
             }

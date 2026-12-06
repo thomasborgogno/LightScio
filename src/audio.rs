@@ -51,6 +51,14 @@ impl Player {
             *g = b;
         }
     }
+    /// Another mix of the same song: playback goes on from the same time.
+    pub fn replace_buffer(&mut self, b: Arc<AudioBuf>) {
+        let t = self.position();
+        if let Ok(mut g) = self.sh.buf.lock() {
+            *g = Some(b);
+        }
+        self.seek(t);
+    }
     pub fn has_buffer(&self) -> bool {
         self.sh.buf.lock().map(|g| g.is_some()).unwrap_or(false)
     }

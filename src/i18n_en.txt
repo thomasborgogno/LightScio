@@ -412,8 +412,7 @@ Riconosce tempo, battute, parti (intro, strofa, ritornello…), intensità, colp
 ✨ Genera lo show (regole) ||| ✨ Generate the show (rules)
 🤖 Genera con Claude Code ||| 🤖 Generate with Claude Code
 Usa Claude Code installato sul computer per progettare lo show ||| Uses Claude Code installed on this computer to design the show
-Indica cosa suona ogni traccia: la batteria guida colpi e stacchi, il click (se c'è) dà il tempo esatto ed è escluso dall'ascolto. L'occhio mostra/nasconde la traccia negli editor. ||| Set what each track plays: drums drive hits and stops, the click (if present) gives the exact tempo and is left out of the preview. The eye shows/hides the track in the editors.
-Mostra la traccia negli editor ||| Show the track in the editors
+Indica cosa suona ogni traccia: la batteria guida colpi e stacchi, il click (se c'è) dà il tempo esatto. L'occhio mostra o nasconde la traccia negli editor, l'altoparlante la fa sentire o no nell'anteprima. ||| Set what each track plays: drums drive hits and stops, the click (if present) gives the exact tempo. The eye shows or hides the track in the editors, the speaker makes it heard or not in the preview.
 Togli la traccia ||| Remove the track
 Comando di Claude Code ||| Claude Code command
 Il brano non è ancora stato analizzato: premi «Analizza il brano». ||| The song has not been analysed yet: press “Analyse the song”.
@@ -1007,3 +1006,9 @@ Tastiere ||| Keyboards
 Luci ||| Lights
 Strumento ||| Instrument
 Lo strumento per cui è il file: va nel nome del MIDI esportato (es. «Brano - Tastiere e Luci») ||| The instrument the file is for: it goes into the name of the exported MIDI (e.g. "Song - Keyboards and Lights")
+
+# ---------------- listening to the tracks
+Mostra o nascondi la traccia negli editor ||| Show or hide the track in the editors
+Ascolta o muta la traccia nell'anteprima ||| Hear or mute the track in the preview
+Aggiorno l'ascolto di «{}» ||| Updating the mix of “{0}”
+Ascolto aggiornato ||| Mix updated

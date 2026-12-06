@@ -4,6 +4,25 @@
 use crate::model::*;
 use egui::{pos2, Color32, Painter, Stroke};
 
+/// Track buttons: eye (shown in the editors) and speaker (heard in the preview).
+/// Returns true when the speaker was switched (the preview audio must be mixed again).
+pub fn track_toggles(ui: &mut egui::Ui, t: &mut TrackInfo) -> bool {
+    let toggle = |ui: &mut egui::Ui, on: bool, icon_on: &str, icon_off: &str, hover: &str| {
+        let col = if on { ui.visuals().strong_text_color() } else { Color32::from_gray(85) };
+        ui.add(egui::Button::new(egui::RichText::new(if on { icon_on } else { icon_off }).color(col)).frame(false).min_size(egui::vec2(20.0, 0.0)))
+            .on_hover_text(hover)
+            .clicked()
+    };
+    if toggle(ui, !t.hidden, "👁", "👁", crate::i18n::ts("Mostra o nascondi la traccia negli editor")) {
+        t.hidden = !t.hidden;
+    }
+    if toggle(ui, !t.muted, "🔈", "🔇", crate::i18n::ts("Ascolta o muta la traccia nell'anteprima")) {
+        t.muted = !t.muted;
+        return true;
+    }
+    false
+}
+
 /// Waveform resolution (peaks per second) computed when the audio is loaded.
 pub const PEAK_FPS: f64 = 100.0;
 

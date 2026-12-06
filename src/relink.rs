@@ -101,7 +101,7 @@ mod tests {
     use crate::model::{TrackInfo, TrackRole};
 
     fn tr(path: &str) -> TrackInfo {
-        TrackInfo { path: path.into(), name: "x".into(), role: TrackRole::guess("x"), env: vec![], hidden: false }
+        TrackInfo { path: path.into(), name: "x".into(), role: TrackRole::guess("x"), env: vec![], hidden: false, muted: false }
     }
 
     #[test]

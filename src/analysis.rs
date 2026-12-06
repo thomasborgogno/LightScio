@@ -996,7 +996,11 @@ pub fn load_song(tracks: &[TrackInfo], analyze_it: bool, bpb: u32, progress: &Pr
                 .collect();
             peaks_out.push(pk);
         }
-        if t.role != TrackRole::Click && t.role != TrackRole::Ignore {
+        // the role only matters for the analysis: what is heard is chosen with the speaker
+        if mix_sr == 0 {
+            mix_sr = d.sr;
+        }
+        if !t.muted {
             if mix_sr == 0 {
                 mix_sr = d.sr;
             }
@@ -1029,6 +1033,11 @@ pub fn load_song(tracks: &[TrackInfo], analyze_it: bool, bpb: u32, progress: &Pr
     if mix_sr == 0 {
         mix_sr = 44100;
     }
+    // as long as the longest track, also when some (or all) are muted
+    let frames = (max_dur * mix_sr as f64).round() as usize;
+    if mix.len() < frames * 2 {
+        mix.resize(frames * 2, 0.0);
+    }
     let peak = mix.iter().fold(0f32, |m, x| m.max(x.abs()));
     if peak > 0.98 {
         let g = 0.95 / peak;
@@ -1048,4 +1057,30 @@ pub fn load_song(tracks: &[TrackInfo], analyze_it: bool, bpb: u32, progress: &Pr
     };
     set_progress(progress, 1.0, "Fatto");
     Ok(LoadOutput { audio, analysis, errors, peaks: peaks_out })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mix(tracks: &[TrackInfo]) -> Arc<AudioBuf> {
+        load_song(tracks, false, 4, &ProgressHandle::default()).unwrap().audio
+    }
+
+    #[test]
+    fn what_is_heard_follows_the_speaker_not_the_role() {
+        let tracks = crate::demo::demo_tracks();
+        let click = tracks.iter().position(|t| t.role == TrackRole::Click).expect("demo click track");
+        // only the click on: it is heard
+        let mut only_click = tracks.clone();
+        only_click.iter_mut().enumerate().for_each(|(i, t)| t.muted = i != click);
+        let a = mix(&only_click);
+        assert!(a.data.iter().any(|x| x.abs() > 0.01));
+        // everything muted: silence, as long as the song
+        let mut none = tracks.clone();
+        none.iter_mut().for_each(|t| t.muted = true);
+        let b = mix(&none);
+        assert_eq!(b.data.len(), a.data.len());
+        assert!(b.data.iter().all(|x| *x == 0.0));
+    }
 }

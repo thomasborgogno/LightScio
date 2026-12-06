@@ -10,10 +10,17 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+/// Label (start) of the jobs that only mix the audio again.
+const REMIX: &str = "Aggiorno l'ascolto di";
+
 pub enum JobResult {
     Loaded {
         song: usize,
         analyze: bool,
+        /// Only a new mix after a track was muted: playback goes on.
+        remix: bool,
+        /// Muted tracks the mix was made with.
+        muted: Vec<bool>,
         out: Result<Box<LoadOutput>, String>,
     },
     Claude {
@@ -108,6 +115,21 @@ impl App {
     }
 
     pub fn start_load(&mut self, song: usize, analyze: bool) {
+        self.spawn_load(song, analyze, false);
+    }
+
+    /// A track was muted or unmuted: mix the preview audio again in the
+    /// background (only if it is in memory; otherwise the next load does it).
+    pub fn start_remix(&mut self, song: usize) {
+        if self.audio_for != Some(song) {
+            return;
+        }
+        // a mix asked before is out of date
+        self.jobs.retain(|j| !j.label.starts_with(REMIX));
+        self.spawn_load(song, false, true);
+    }
+
+    fn spawn_load(&mut self, song: usize, analyze: bool, remix: bool) {
         let Some(s) = self.project.songs.get(song) else {
             return;
         };
@@ -116,15 +138,18 @@ impl App {
             return;
         }
         let tracks = s.tracks.clone();
+        let muted: Vec<bool> = tracks.iter().map(|t| t.muted).collect();
         let bpb = self.bpb_for_analysis;
         let progress: ProgressHandle = Arc::new(Mutex::new(Progress::default()));
         let p2 = progress.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let out = analysis::load_song(&tracks, analyze, bpb, &p2).map(Box::new);
-            let _ = tx.send(JobResult::Loaded { song, analyze, out });
+            let _ = tx.send(JobResult::Loaded { song, analyze, remix, muted, out });
         });
-        let label = if analyze {
+        let label = if remix {
+            format!("{REMIX} «{}»", s.name)
+        } else if analyze {
             format!("Analisi di «{}»", s.name)
         } else {
             format!("Carico l'audio di «{}»", s.name)
@@ -186,7 +211,7 @@ impl App {
             };
             match r {
                 JobResult::Loaded { song, .. } if song >= self.project.songs.len() => {}
-                JobResult::Loaded { song, analyze, out } => match out {
+                JobResult::Loaded { song, analyze, remix, muted, out } => match out {
                     Ok(o) => {
                         if o.audio.data.is_empty() {
                             self.status = crate::i18n::t(&format!(
@@ -198,12 +223,21 @@ impl App {
                                 crate::i18n::t(&format!("Alcune tracce non lette: {}", o.errors.join("; ")));
                         }
                         self.waves.insert(song, o.peaks);
-                        if song == self.song {
+                        if remix {
+                            if self.audio_for == Some(song) {
+                                self.player.replace_buffer(o.audio);
+                            }
+                        } else if song == self.song {
                             self.player.set_buffer(Some(o.audio));
                             self.audio_for = Some(song);
                             if let Some((from, until)) = self.pending_play.take() {
                                 self.play_range(from, until);
                             }
+                        }
+                        // tracks muted or unmuted while the audio was being read
+                        let now: Option<Vec<bool>> = self.project.songs.get(song).map(|s| s.tracks.iter().map(|t| t.muted).collect());
+                        if now.is_some_and(|n| n != muted) {
+                            self.start_remix(song);
                         }
                         if analyze {
                             if let Some(a) = o.analysis {
@@ -235,6 +269,10 @@ impl App {
                                         a.character
                                     ));
                                 }
+                            }
+                        } else if remix {
+                            if o.errors.is_empty() {
+                                self.status = ts("Ascolto aggiornato").into();
                             }
                         } else if o.errors.is_empty() {
                             self.status = ts("Audio pronto per l'anteprima").into();

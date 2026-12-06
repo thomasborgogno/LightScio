@@ -109,15 +109,16 @@ impl App {
             let si = self.song;
             // stays open while ticking the tracks (closes clicking outside)
             let keep_open = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let mut mute_changed = false;
             egui::containers::menu::MenuButton::new(ts("👁 Tracce")).config(keep_open).ui(ui, |ui| {
                 ui.label(RichText::new(ts("Cosa mostrare (vale per tutto il progetto)")).strong());
                 ui.checkbox(&mut self.project.view.show_energy, ts("Energia"));
                 if let Some(s) = self.project.songs.get_mut(si) {
                     for t in s.tracks.iter_mut() {
-                        let mut vis = !t.hidden;
-                        if ui.checkbox(&mut vis, RichText::new(&t.name).color(role_color(t.role))).changed() {
-                            t.hidden = !vis;
-                        }
+                        ui.horizontal(|ui| {
+                            mute_changed |= lanes::track_toggles(ui, t);
+                            ui.label(RichText::new(&t.name).color(role_color(t.role)));
+                        });
                     }
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -138,6 +139,9 @@ impl App {
                     self.project.view.stage_frac = keep.1;
                 }
             });
+            if mute_changed {
+                self.start_remix(si);
+            }
             let free = self.cur_song().and_then(|s| s.analysis.as_ref()).map(|a| a.free_time).unwrap_or(false);
             if free {
                 let tip = ts("Brano a tempo libero (scheda Brani e analisi): niente griglia delle battute né aggancio");
