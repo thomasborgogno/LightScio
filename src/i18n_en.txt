@@ -70,8 +70,6 @@ Play / pausa (barra spaziatrice) ||| Play / pause (space bar)
 Stop ||| Stop
 🔈 Carica audio per l'anteprima ||| 🔈 Load audio for preview
 anteprima senza audio ||| preview without audio
-💾 Esporta MIDI… ||| 💾 Export MIDI…
-Salva la traccia MIDI di controllo da caricare nel player delle basi ||| Save the MIDI control track to load in the backing-track player
 ✨ Genera show ||| ✨ Generate show
 Con le regole automatiche ||| With the automatic rules
 Con Claude Code (installato sul PC) ||| With Claude Code (installed on this computer)
@@ -467,13 +465,6 @@ Aggiorna l'elenco ||| Refresh the list
 ▶ Ascolta ||| ▶ Listen
 Canale MIDI ||| MIDI channel
 tutti ||| all
-Nella traccia MIDI: nota di stop a fine brano ||| In the MIDI track: stop note at the end of the song
-Cosa capisce l'app ||| What the app understands
-Program Change N → seleziona il brano N ||| Program Change N → selects song N
-MIDI Start / Continue / Stop / Song Position ||| MIDI Start / Continue / Stop / Song Position
-CC 7 → intensità generale ||| CC 7 → master intensity
-💾 Esporta MIDI del brano ||| 💾 Export the song's MIDI
-…di tutti ||| …all songs
 Prova senza player: ||| Test without the player:
 Nota 0 (parti) ||| Note 0 (start)
 Nota stop ||| Stop note
@@ -501,9 +492,7 @@ In attesa di MIDI: il player delle basi deve inviare Program Change e note della
 ▶ Prova in locale ||| ▶ Test locally
 ⏹ Stop ||| ⏹ Stop
 ● in ascolto su {} ||| ● listening on {0}
-Note 0-{} → vai alla scena con quel numero e parti ||| Notes 0-{0} → jump to that scene and run
 Nota {} → show dall'inizio ||| Note {0} → show from the start
-Nota {} → stop · Nota {} → blackout on/off ||| Note {0} → stop · Note {1} → blackout on/off
 {} pacchetti inviati ||| {0} packets sent
 Canale {} = {}  ({}) ||| Channel {0} = {1}  ({2})
 Ultimo messaggio MIDI {} s fa ||| Last MIDI message {0} s ago
@@ -976,3 +965,45 @@ Alternato esterni/interni ||| Alternating outer/inner
 Modifica questo modello: vale per tutti i fari del progetto che lo usano ||| Edit this model: for all the lights of the project that use it
 Non usare il canale fine ||| Do not use the fine channel
 Per le teste che sul canale fine vanno a scatti: il canale fine resta a 0 e la posizione la dà solo il canale normale (a passi di circa un grado, ma regolari). ||| For heads that jerk on the fine channel: the fine channel stays at 0 and only the normal channel gives the position (in steps of about one degree, but steady).
+
+# ---------------- MIDI files of the musicians (merged on export)
+💾 Esporta MIDI ||| 💾 Export MIDI
+Traccia di controllo delle luci da caricare nel player delle basi, unita ai file MIDI dei musicisti aggiunti al brano ||| Lights control track to load in the backing-track player, merged with the musicians' MIDI files added to the song
+Brano corrente… ||| Current song…
+Tutti i brani… ||| All songs…
+Nota di stop a fine brano ||| Stop note at the end of the song
+⚠ Con «tutti» i Program Change dei musicisti (es. tastiera sul canale 1) cambiano anche il brano delle luci: scegli il canale delle luci (di solito 16). ||| ⚠ With "all", the musicians' Program Changes (e.g. keyboard on channel 1) also change the lights' song: choose the lights channel (usually 16).
+File MIDI dei musicisti ({}) ||| Musicians' MIDI files ({0})
+Es. i cambi suono della tastiera: restano nel progetto e vengono uniti alla traccia delle luci (canale {}) in «Esporta MIDI» della scheda Show. ||| E.g. the keyboard patch changes: they are kept in the project and merged with the lights track (channel {0}) by "Export MIDI" in the Show tab.
+Togli il file MIDI dal brano ||| Remove the MIDI file from the song
+Sostituisci con una versione aggiornata del file ||| Replace with an updated version of the file
+nessun evento sui canali MIDI ||| no events on the MIDI channels
+{} note ||| {0} notes
+{} altri ||| {0} other
+Canale {}: {} ||| Channel {0}: {1}
+{} ⚠ è il canale delle luci: escluso dall'export ||| {0} ⚠ this is the lights channel: left out of the export
+{} BPM · {} PPQ · {} tracce ||| {0} BPM · {1} PPQ · {2} tracks
+{} · il tempo cambia: le luci seguono quello iniziale ||| {0} · the tempo changes: the lights follow the starting one
+➕ Aggiungi file MIDI… ||| ➕ Add MIDI file…
+Scegli il file MIDI del musicista ||| Choose the musician's MIDI file
+«{}» non è utilizzabile: {} ||| "{0}" cannot be used: {1}
+File MIDI «{}» aggiunto al brano ||| MIDI file "{0}" added to the song
+«{}» escluso: {} ||| "{0}" left out: {1}
+«{}» escluso: usa il canale {} delle luci ||| "{0}" left out: it uses the lights channel {1}
+«{}» escluso: tempo o risoluzione diversi dagli altri file MIDI del brano ||| "{0}" left out: tempo or resolution differ from the song's other MIDI files
+«{}»: il tempo cambia nel file, le luci seguono il tempo iniziale ||| "{0}": the tempo changes in the file, the lights follow the starting tempo
+Esportati {} file MIDI in {} ({} con le parti dei musicisti) ||| Exported {0} MIDI files to {1} ({2} with the musicians' parts)
+Traccia MIDI salvata ({} eventi delle luci + {} file dei musicisti) in {} ||| MIDI track saved ({0} lights events + {1} musicians' files) to {2}
+non è un file MIDI ||| not a MIDI file
+tempo in SMPTE non supportato ||| SMPTE timing not supported
+formato MIDI {} non supportato ||| MIDI format {0} not supported
+traccia troncata ||| truncated track
+nessuna traccia nel file ||| no tracks in the file
+file troncato ||| truncated file
+numero a lunghezza variabile non valido ||| invalid variable-length number
+evento senza stato ||| event without status
+evento MIDI non valido ({}) ||| invalid MIDI event ({0})
+Tastiere ||| Keyboards
+Luci ||| Lights
+Strumento ||| Instrument
+Lo strumento per cui è il file: va nel nome del MIDI esportato (es. «Brano - Tastiere e Luci») ||| The instrument the file is for: it goes into the name of the exported MIDI (e.g. "Song - Keyboards and Lights")

@@ -202,53 +202,70 @@ impl App {
                 }
                 ui.label(RichText::new(crate::i18n::t(&format!("{} scene · {} colpi", song.cues.len(), song.hits.len()))).color(Color32::GRAY));
             });
-            egui::CollapsingHeader::new(t(&format!("Tracce ({})", song.tracks.len()))).id_salt("tracks_box").default_open(song.analysis.is_none()).show(ui, |ui| {
-                ui.label(
-                    RichText::new(ts("Indica cosa suona ogni traccia: la batteria guida colpi e stacchi, il click (se c'è) dà il tempo esatto ed è escluso dall'ascolto. L'occhio mostra/nasconde la traccia negli editor."))
-                        .size(11.0)
-                        .color(Color32::GRAY),
-                );
-                let mut remove = None;
-                egui::Grid::new("tracks").num_columns(5).striped(true).show(ui, |ui| {
-                    for (i, t) in song.tracks.iter_mut().enumerate() {
-                        let mut vis = !t.hidden;
-                        if ui.checkbox(&mut vis, "👁").on_hover_text(ts("Mostra la traccia negli editor")).changed() {
-                            t.hidden = !vis;
-                        }
-                        ui.label(RichText::new(&t.name).color(crate::ui::lanes::role_color(t.role)));
-                        egui::ComboBox::from_id_salt(("role", i)).selected_text(t.role.label()).show_ui(ui, |ui| {
-                            for r in TrackRole::ALL {
-                                ui.selectable_value(&mut t.role, r, r.label());
+            let mut midi_act = MidiAct::None;
+            let mut divider_x = 0.0;
+            let row = ui.horizontal_top(|ui| {
+                let left = (ui.available_width() * 0.62).max(300.0);
+                ui.vertical(|ui| {
+                    ui.set_width(left);
+                    egui::CollapsingHeader::new(t(&format!("Tracce ({})", song.tracks.len()))).id_salt("tracks_box").default_open(song.analysis.is_none()).show(ui, |ui| {
+                        ui.label(
+                            RichText::new(ts("Indica cosa suona ogni traccia: la batteria guida colpi e stacchi, il click (se c'è) dà il tempo esatto ed è escluso dall'ascolto. L'occhio mostra/nasconde la traccia negli editor."))
+                                .size(11.0)
+                                .color(Color32::GRAY),
+                        );
+                        let mut remove = None;
+                        egui::Grid::new("tracks").num_columns(5).striped(true).show(ui, |ui| {
+                            for (i, t) in song.tracks.iter_mut().enumerate() {
+                                let mut vis = !t.hidden;
+                                if ui.checkbox(&mut vis, "👁").on_hover_text(ts("Mostra la traccia negli editor")).changed() {
+                                    t.hidden = !vis;
+                                }
+                                ui.label(RichText::new(&t.name).color(crate::ui::lanes::role_color(t.role)));
+                                egui::ComboBox::from_id_salt(("role", i)).selected_text(t.role.label()).show_ui(ui, |ui| {
+                                    for r in TrackRole::ALL {
+                                        ui.selectable_value(&mut t.role, r, r.label());
+                                    }
+                                });
+                                let p: String = if t.path.starts_with("demo:") { "(traccia sintetica della demo)".into() } else { t.path.clone() };
+                                let ok = crate::relink::track_available(&t.path);
+                                let l = ui.label(RichText::new(p).size(10.5).color(if ok { Color32::GRAY } else { Color32::from_rgb(230, 110, 90) }));
+                                if !ok {
+                                    l.on_hover_text(ts("File non trovato su questo computer: usa «Ricollega tracce»"));
+                                }
+                                if ui.small_button("×").on_hover_text(ts("Togli la traccia")).clicked() {
+                                    remove = Some(i);
+                                }
+                                ui.end_row();
                             }
                         });
-                        let p: String = if t.path.starts_with("demo:") { "(traccia sintetica della demo)".into() } else { t.path.clone() };
-                        let ok = crate::relink::track_available(&t.path);
-                        let l = ui.label(RichText::new(p).size(10.5).color(if ok { Color32::GRAY } else { Color32::from_rgb(230, 110, 90) }));
-                        if !ok {
-                            l.on_hover_text(ts("File non trovato su questo computer: usa «Ricollega tracce»"));
+                        if let Some(i) = remove {
+                            song.tracks.remove(i);
+                            tracks_changed = true;
                         }
-                        if ui.small_button("×").on_hover_text(ts("Togli la traccia")).clicked() {
-                            remove = Some(i);
+                        if ui
+                            .button(ts("🔗 Ricollega tracce…"))
+                            .on_hover_text(ts("Indica la nuova cartella degli MP3 dopo aver spostato il progetto su un altro computer"))
+                            .clicked()
+                        {
+                            relink = true;
                         }
-                        ui.end_row();
-                    }
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Comando di Claude Code"));
+                            ui.add(egui::TextEdit::singleline(&mut self.project.settings.claude_command).desired_width(200.0));
+                        });
+                    });
                 });
-                if let Some(i) = remove {
-                    song.tracks.remove(i);
-                    tracks_changed = true;
-                }
-                if ui
-                    .button(ts("🔗 Ricollega tracce…"))
-                    .on_hover_text(ts("Indica la nuova cartella degli MP3 dopo aver spostato il progetto su un altro computer"))
-                    .clicked()
-                {
-                    relink = true;
-                }
-                ui.horizontal(|ui| {
-                    ui.label(ts("Comando di Claude Code"));
-                    ui.add(egui::TextEdit::singleline(&mut self.project.settings.claude_command).desired_width(200.0));
+                // a line only as tall as the row (a separator would take all the height)
+                ui.add_space(6.0);
+                divider_x = ui.cursor().left();
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    midi_act = midi_files_box(ui, song, self.project.settings.midi_channel);
                 });
             });
+            let r = row.response.rect;
+            ui.painter().vline(divider_x, r.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
             ui.separator();
             if self.project.songs[si].analysis.is_some() {
                 self.analysis_editor(ui);
@@ -285,6 +302,7 @@ impl App {
             if relink {
                 self.relink_dialog();
             }
+            self.apply_midi_act(si, midi_act);
             if analyze {
                 self.start_load(si, true);
             }
@@ -332,6 +350,136 @@ impl App {
         }
         if yes || no {
             self.confirm_delete_song = None;
+        }
+    }
+}
+
+/// What the user asked for in the list of the song's MIDI files.
+enum MidiAct {
+    None,
+    Add,
+    Replace(usize),
+    Remove(usize),
+}
+
+/// The MIDI files of the musicians added to the song (e.g. the keyboard patch
+/// changes): they are saved in the project and merged with the lights on export.
+fn midi_files_box(ui: &mut egui::Ui, song: &mut Song, light_ch: u8) -> MidiAct {
+    let mut act = MidiAct::None;
+    // the channel the lights are exported on ("all" exports on channel 1)
+    let light_ch = light_ch.clamp(1, 16);
+    egui::CollapsingHeader::new(t(&format!("File MIDI dei musicisti ({})", song.midi_files.len())))
+        .id_salt("midi_box")
+        .default_open(song.analysis.is_none() || !song.midi_files.is_empty())
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(t(&format!(
+                    "Es. i cambi suono della tastiera: restano nel progetto e vengono uniti alla traccia delle luci (canale {light_ch}) in «Esporta MIDI» della scheda Show."
+                )))
+                .size(11.0)
+                .color(Color32::GRAY),
+            );
+            for (i, m) in song.midi_files.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut m.instrument).desired_width(90.0).hint_text(ts("Strumento")))
+                        .on_hover_text(ts("Lo strumento per cui è il file: va nel nome del MIDI esportato (es. «Brano - Tastiere e Luci»)"));
+                    ui.label(RichText::new(&m.name).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").on_hover_text(ts("Togli il file MIDI dal brano")).clicked() {
+                            act = MidiAct::Remove(i);
+                        }
+                        if ui.small_button("⟳").on_hover_text(ts("Sostituisci con una versione aggiornata del file")).clicked() {
+                            act = MidiAct::Replace(i);
+                        }
+                    });
+                });
+                let warn = Color32::from_rgb(255, 140, 80);
+                match crate::midi::parse_smf(&m.data) {
+                    Err(e) => {
+                        ui.label(RichText::new(t(&e)).size(11.0).color(warn));
+                    }
+                    Ok(f) => {
+                        let used = f.used_channels();
+                        if used.is_empty() {
+                            ui.label(RichText::new(ts("nessun evento sui canali MIDI")).size(11.0).color(warn));
+                        }
+                        for c in used {
+                            let u = f.channels[c as usize - 1];
+                            let mut what = vec![];
+                            if u.programs > 0 {
+                                what.push(format!("{} PC", u.programs));
+                            }
+                            if u.controls > 0 {
+                                what.push(format!("{} CC", u.controls));
+                            }
+                            if u.notes > 0 {
+                                what.push(t(&format!("{} note", u.notes)));
+                            }
+                            if u.other > 0 {
+                                what.push(t(&format!("{} altri", u.other)));
+                            }
+                            let line = t(&format!("Canale {c}: {}", what.join(" · ")));
+                            if c == light_ch {
+                                ui.label(RichText::new(t(&format!("{line} ⚠ è il canale delle luci: escluso dall'export"))).size(11.0).color(warn));
+                            } else {
+                                ui.label(RichText::new(line).size(11.0));
+                            }
+                        }
+                        let mut info = t(&format!("{:.0} BPM · {} PPQ · {} tracce", f.bpm(), f.ppq, f.tracks.len()));
+                        if f.tempo_changes() {
+                            info = t(&format!("{info} · il tempo cambia: le luci seguono quello iniziale"));
+                        }
+                        ui.label(RichText::new(info).size(10.5).color(Color32::GRAY));
+                    }
+                }
+                ui.add_space(4.0);
+            }
+            if ui.button(ts("➕ Aggiungi file MIDI…")).clicked() {
+                act = MidiAct::Add;
+            }
+        });
+    act
+}
+
+impl App {
+    fn apply_midi_act(&mut self, si: usize, act: MidiAct) {
+        let pick = || {
+            let p = rfd::FileDialog::new().set_title(ts("Scegli il file MIDI del musicista")).add_filter(ts("MIDI"), &["mid", "midi"]).pick_file()?;
+            let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            Some(
+                std::fs::read(&p)
+                    .map_err(|e| t(&format!("Impossibile aprire {}: {e}", p.display())))
+                    .and_then(|data| match crate::midi::parse_smf(&data) {
+                        Ok(_) => Ok(MidiAttachment { instrument: default_instrument(), name: name.clone(), data }),
+                        Err(e) => Err(t(&format!("«{name}» non è utilizzabile: {}", t(&e)))),
+                    }),
+            )
+        };
+        let (at, replace) = match act {
+            MidiAct::None => return,
+            MidiAct::Remove(i) => {
+                if let Some(s) = self.project.songs.get_mut(si) {
+                    if i < s.midi_files.len() {
+                        s.midi_files.remove(i);
+                    }
+                }
+                return;
+            }
+            MidiAct::Add => (usize::MAX, false),
+            MidiAct::Replace(i) => (i, true),
+        };
+        let Some(res) = pick() else { return };
+        match res {
+            Err(e) => self.status = e,
+            Ok(m) => {
+                let Some(s) = self.project.songs.get_mut(si) else { return };
+                self.status = t(&format!("File MIDI «{}» aggiunto al brano", m.name));
+                match s.midi_files.get_mut(at) {
+                    // the new version of the file is for the same instrument
+                    Some(old) if replace => *old = MidiAttachment { instrument: old.instrument.clone(), ..m },
+                    _ => s.midi_files.push(m),
+                }
+            }
         }
     }
 }

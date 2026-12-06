@@ -240,59 +240,52 @@ impl App {
     }
 
     pub fn export_midi(&mut self, all: bool) {
-        if all {
+        // the musicians' files that were left out, by song
+        let warn = |song: &str, w: &[String]| w.iter().map(|w| format!("{song}: {w}")).collect::<Vec<_>>();
+        let (mut msg, warnings) = if all {
             let Some(dir) = rfd::FileDialog::new().pick_folder() else {
                 return;
             };
-            let mut n = 0;
+            let (mut n, mut merged, mut warnings) = (0, 0, vec![]);
             for s in &self.project.songs {
-                let (bytes, _) = crate::midi::export_song(s, &self.project.settings);
-                let name: String = s
-                    .name
-                    .chars()
-                    .map(|c| {
-                        if c.is_alphanumeric() || c == ' ' || c == '-' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect();
-                if std::fs::write(
-                    dir.join(format!("{:02} {} - luci.mid", s.program, name.trim())),
-                    bytes,
-                )
-                .is_ok()
-                {
+                let ex = crate::midi::export_song(s, &self.project.settings);
+                warnings.extend(warn(&s.name, &ex.warnings));
+                if std::fs::write(dir.join(format!("{:02} {}.mid", s.program, crate::midi::export_name(s, &ex))), ex.bytes).is_ok() {
                     n += 1;
+                    merged += (ex.merged > 0) as usize;
                 }
             }
-            self.status = crate::i18n::t(&format!("Esportati {n} file MIDI in {}", dir.display()));
+            let msg = if merged > 0 {
+                crate::i18n::t(&format!("Esportati {n} file MIDI in {} ({merged} con le parti dei musicisti)", dir.display()))
+            } else {
+                crate::i18n::t(&format!("Esportati {n} file MIDI in {}", dir.display()))
+            };
+            (msg, warnings)
         } else {
             let Some(s) = self.cur_song() else { return };
-            let (bytes, list) = crate::midi::export_song(s, &self.project.settings);
-            let default = crate::i18n::t(&format!("{} - luci.mid", s.name));
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter(ts("MIDI"), &["mid"])
-                .set_file_name(default)
-                .save_file()
-            {
-                match std::fs::write(&p, bytes) {
-                    Ok(()) => {
-                        self.status = crate::i18n::t(&format!(
-                            "Traccia MIDI salvata ({} eventi) in {}",
-                            list.len(),
-                            p.display()
-                        ))
-                    }
-                    Err(e) => {
-                        self.status = crate::i18n::t(&format!("Impossibile salvare il MIDI: {e}"))
-                    }
-                }
-            }
+            let ex = crate::midi::export_song(s, &self.project.settings);
+            let warnings = ex.warnings.clone();
+            let default = format!("{}.mid", crate::midi::export_name(s, &ex));
+            let Some(p) = rfd::FileDialog::new().add_filter(ts("MIDI"), &["mid"]).set_file_name(default).save_file() else {
+                return;
+            };
+            let msg = match std::fs::write(&p, ex.bytes) {
+                Ok(()) if ex.merged > 0 => crate::i18n::t(&format!(
+                    "Traccia MIDI salvata ({} eventi delle luci + {} file dei musicisti) in {}",
+                    ex.events.len(),
+                    ex.merged,
+                    p.display()
+                )),
+                Ok(()) => crate::i18n::t(&format!("Traccia MIDI salvata ({} eventi) in {}", ex.events.len(), p.display())),
+                Err(e) => crate::i18n::t(&format!("Impossibile salvare il MIDI: {e}")),
+            };
+            (msg, warnings)
+        };
+        if !warnings.is_empty() {
+            msg = format!("{msg} · ⚠ {}", warnings.join(" · "));
         }
+        self.status = msg;
     }
-
 }
 
 pub fn load_project(p: &std::path::Path) -> Result<Project, String> {

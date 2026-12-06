@@ -85,7 +85,7 @@ fn main() -> eframe::Result<()> {
     if args.iter().any(|a| a == "--dump-demo") {
         let (p, _, _) = files::demo_project();
         for s in &p.songs {
-            let (bytes, list) = midi::export_song(s, &p.settings);
+            let midi::Export { bytes, events: list, .. } = midi::export_song(s, &p.settings);
             let _ = std::fs::create_dir_all("shots");
             let _ = std::fs::write("shots/demo.mid", &bytes);
             println!("midi: {} bytes, {} events, first: {:?}", bytes.len(), list.len(), list.iter().take(3).map(|e| format!("{:.2} {}", e.time, e.what)).collect::<Vec<_>>());

@@ -316,6 +316,80 @@ pub struct Song {
     /// Colours of the generated show.
     #[serde(default, skip_serializing_if = "is_mixed")]
     pub mood: ColorMood,
+    /// MIDI files of the musicians (e.g. the keyboard patch changes), kept inside
+    /// the project and merged with the lights when the MIDI is exported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_files: Vec<MidiAttachment>,
+}
+
+/// A MIDI file added to a song, stored whole (base64 in the project file).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct MidiAttachment {
+    /// The instrument the file is for (goes into the name of the exported file).
+    #[serde(default = "default_instrument")]
+    pub instrument: String,
+    /// File name it was loaded from.
+    pub name: String,
+    #[serde(with = "base64")]
+    pub data: Vec<u8>,
+}
+
+pub fn default_instrument() -> String {
+    ts("Tastiere").to_string()
+}
+
+mod base64 {
+    use serde::{Deserialize, Deserializer, Serializer};
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub fn encode(data: &[u8]) -> String {
+        let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+        for c in data.chunks(3) {
+            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            for i in 0..4 {
+                if i <= c.len() {
+                    out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+    pub fn decode(s: &str) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(s.len() / 4 * 3);
+        let (mut acc, mut bits) = (0u32, 0u32);
+        for b in s.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=') {
+            let v = ABC.iter().position(|x| *x == b).ok_or_else(|| format!("carattere base64 non valido: {}", b as char))? as u32;
+            acc = acc << 6 | v;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((acc >> bits) as u8);
+                acc &= (1 << bits) - 1;
+            }
+        }
+        Ok(out)
+    }
+    pub fn serialize<S: Serializer>(data: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&encode(data))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        decode(&String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn round_trip() {
+            for n in 0..20 {
+                let data: Vec<u8> = (0..n).map(|i| (i * 37 + 200) as u8).collect();
+                assert_eq!(super::decode(&super::encode(&data)).unwrap(), data);
+            }
+            assert_eq!(super::encode(b"Man"), "TWFu");
+            assert_eq!(super::encode(b"Ma"), "TWE=");
+        }
+    }
 }
 
 fn is_mixed(m: &ColorMood) -> bool {
@@ -333,6 +407,7 @@ impl Song {
             hits: vec![],
             program,
             mood: ColorMood::Mixed,
+            midi_files: vec![],
         }
     }
     pub fn duration(&self) -> f64 {

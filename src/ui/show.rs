@@ -193,9 +193,23 @@ impl App {
                 ui.label(RichText::new(ts("anteprima senza audio")).color(Color32::GRAY));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(ts("💾 Esporta MIDI…")).on_hover_text(ts("Salva la traccia MIDI di controllo da caricare nel player delle basi")).clicked() {
-                    self.export_midi(false);
-                }
+                ui.menu_button(ts("💾 Esporta MIDI"), |ui| {
+                    ui.label(
+                        RichText::new(ts("Traccia di controllo delle luci da caricare nel player delle basi, unita ai file MIDI dei musicisti aggiunti al brano"))
+                            .size(11.0)
+                            .color(Color32::GRAY),
+                    );
+                    if ui.button(ts("Brano corrente…")).clicked() {
+                        self.export_midi(false);
+                        ui.close();
+                    }
+                    if ui.button(ts("Tutti i brani…")).clicked() {
+                        self.export_midi(true);
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut self.project.settings.stop_note_at_end, ts("Nota di stop a fine brano"));
+                });
                 ui.menu_button(ts("✨ Genera show"), |ui| {
                     if let Some(song) = self.cur_song_mut() {
                         // colours of the generated show (same choice as in the Songs tab)

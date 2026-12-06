@@ -61,31 +61,17 @@ impl App {
                     }
                 });
             });
-            ui.checkbox(&mut self.project.settings.stop_note_at_end, ts("Nella traccia MIDI: nota di stop a fine brano"));
+            if self.project.settings.midi_channel == 0 && self.project.songs.iter().any(|s| !s.midi_files.is_empty()) {
+                ui.label(
+                    RichText::new(ts("⚠ Con «tutti» i Program Change dei musicisti (es. tastiera sul canale 1) cambiano anche il brano delle luci: scegli il canale delle luci (di solito 16)."))
+                        .size(11.0)
+                        .color(Color32::from_rgb(255, 160, 80)),
+                );
+            }
             ui.separator();
             self.ui_autostart(ui);
             ui.separator();
             self.ui_web_remote(ui);
-            ui.separator();
-            ui.label(RichText::new(ts("Cosa capisce l'app")).strong());
-            for l in [
-                ts("Program Change N → seleziona il brano N").to_string(),
-                crate::i18n::t(&format!("Note 0-{MAX_CUE_NOTE} → vai alla scena con quel numero e parti")),
-                crate::i18n::t(&format!("Nota {NOTE_PLAY_FROM_START} → show dall'inizio")),
-                crate::i18n::t(&format!("Nota {NOTE_STOP} → stop · Nota {NOTE_BLACKOUT} → blackout on/off")),
-                ts("MIDI Start / Continue / Stop / Song Position").into(),
-                ts("CC 7 → intensità generale").into(),
-            ] {
-                ui.label(RichText::new(format!("• {l}")).size(12.0));
-            }
-            ui.horizontal(|ui| {
-                if ui.button(ts("💾 Esporta MIDI del brano")).clicked() {
-                    self.export_midi(false);
-                }
-                if ui.button(ts("…di tutti")).clicked() {
-                    self.export_midi(true);
-                }
-            });
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(RichText::new(ts("Prova senza player:")).strong());
