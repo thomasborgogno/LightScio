@@ -231,7 +231,7 @@ impl App {
 
     /// Save the project into `p`, which becomes the open file. The error is a message for people.
     pub fn write_project(&mut self, p: std::path::PathBuf) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(&self.project).map_err(|e| crate::i18n::t(&format!("Impossibile salvare: {e}")))?;
+        let text = serde_json::to_string(&self.project).map_err(|e| crate::i18n::t(&format!("Impossibile salvare: {e}")))?;
         std::fs::write(&p, text).map_err(|e| crate::i18n::t(&format!("Impossibile salvare: {e}")))?;
         self.status = crate::i18n::t(&format!("Salvato in {}", p.display()));
         self.path = Some(p);

@@ -2,6 +2,7 @@
 //! Everything is re-exported here, so the rest of the program uses `crate::model::*`.
 
 mod analysis;
+mod codec;
 mod fixture;
 mod project;
 mod rig;

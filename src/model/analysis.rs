@@ -10,7 +10,8 @@ pub struct Analysis {
     pub offset: f64,
     pub beats_per_bar: u32,
     pub duration: f64,
-    /// Overall loudness envelope at ENV_FPS (0..1).
+    /// Overall loudness envelope at ENV_FPS (0..1). Saved with 2 bytes per value.
+    #[serde(with = "super::codec::env16")]
     pub env: Vec<f32>,
     pub kicks: Vec<f64>,
     pub snares: Vec<f64>,
