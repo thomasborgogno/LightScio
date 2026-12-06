@@ -11,7 +11,33 @@ permissions:
   contents: write
 
 jobs:
+  # creates the release with the list of commits since the previous tag
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Commits since the previous tag
+        run: |
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range=${prev:+$prev..}$GITHUB_REF_NAME
+          {
+            echo "## Changes"
+            echo
+            git log --no-merges --pretty='- %s (%h)' "$range"
+            if [ -n "$prev" ]; then
+              echo
+              echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_REF_NAME"
+            fi
+          } > notes.md
+          cat notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+
   windows:
+    needs: notes
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -27,9 +53,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: target/installer/*.exe
-          generate_release_notes: true
 
   macos:
+    needs: notes
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -43,4 +69,3 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: target/installer/*.dmg
-          generate_release_notes: true
