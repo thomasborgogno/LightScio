@@ -43,7 +43,8 @@ impl App {
             }
             if !want {
                 self.web_error = None;
-                self.web_save_pending = false;
+                self.web_save_pending = None;
+                self.web_pos = None;
                 return;
             }
         }
@@ -63,9 +64,16 @@ impl App {
             }
         }
         let cmds = std::mem::take(&mut web_lock(&self.web).cmds);
-        let acted = !cmds.is_empty();
+        let mut acted = !cmds.is_empty();
         for c in cmds {
             self.web_cmd(c);
+        }
+        // the show started: the heads go back to it (the changes stay)
+        if self.web_pos.is_some() && self.is_playing() {
+            self.web_pos = None;
+            self.web_edited();
+            self.web_say(ts("Lo show è partito: modifica della posizione chiusa").into(), true);
+            acted = true;
         }
         if acted || self.web_snap_at.elapsed() > Duration::from_millis(300) {
             self.web_snap_at = Instant::now();
@@ -125,13 +133,14 @@ impl App {
                     self.web_say(ts("Nessuna testa mobile scelta").into(), true);
                 } else {
                     self.calib_cancel();
-                    self.web_save_pending = false;
+                    self.web_pos = None;
+                    self.web_save_pending = None;
                     self.calib_start(heads, true);
                 }
             }
             WebCmd::CalibAnswer(d) => {
                 if self.calib.as_ref().is_some_and(|c| c.from_web) && self.calib_answer(d) {
-                    self.web_save_pending = true;
+                    self.web_save_pending = Some("calib");
                     self.status = ts("Orientamento delle teste trovato dal telefono").into();
                 }
             }
@@ -141,6 +150,97 @@ impl App {
                 }
             }
             WebCmd::Save { mode, name } => self.web_save(mode, &name),
+            WebCmd::SaveAsk => self.web_save_pending = Some("edit"),
+            WebCmd::PosOpen(id) => {
+                if !self.web_can_edit() {
+                    return;
+                }
+                match self.project.position(id).cloned() {
+                    Some(p) => {
+                        self.calib_cancel();
+                        self.web_pos = Some((id, p));
+                    }
+                    None => self.web_say(ts("Posizione non trovata").into(), true),
+                }
+            }
+            WebCmd::PosNudge { ids, right, back } => {
+                if !self.web_can_edit() {
+                    return;
+                }
+                let Some(pi) = self.web_pos.as_ref().and_then(|(id, _)| self.project.positions.iter().position(|p| p.id == *id)) else { return };
+                let ranges: Vec<(u32, f32, f32)> = self
+                    .project
+                    .fixtures
+                    .iter()
+                    .map(|f| {
+                        let d = self.project.def(&self.catalog, &f.def_id);
+                        (f.id, d.map(|d| d.pan_range).unwrap_or(540.0), d.map(|d| d.tilt_range).unwrap_or(270.0))
+                    })
+                    .collect();
+                let mut moved = vec![];
+                for a in self.project.positions[pi].aims.iter_mut().filter(|a| ids.is_empty() || ids.contains(&a.fixture)) {
+                    let (pr, tr) = ranges.iter().find(|r| r.0 == a.fixture).map(|r| (r.1, r.2)).unwrap_or((540.0, 270.0));
+                    // a positive pan moves the beam to the right while it points towards the
+                    // audience, to the left while it points towards the back
+                    let right = if a.tilt < 0.0 { -right } else { right };
+                    let round = |v: f32| (v * 100.0).round() / 100.0;
+                    a.pan = round((a.pan + right).clamp(-pr / 2.0, pr / 2.0));
+                    a.tilt = round((a.tilt - back).clamp(-tr / 2.0, tr / 2.0));
+                    moved.push(a.fixture);
+                }
+                self.project.retarget_aims(pi, &moved);
+                self.push_project();
+            }
+            WebCmd::PosRevert => {
+                if let Some((id, before)) = self.web_pos.clone() {
+                    if let Some(p) = self.project.positions.iter_mut().find(|p| p.id == id) {
+                        *p = before;
+                        self.push_project();
+                    }
+                }
+            }
+            WebCmd::PosClose => {
+                if self.web_pos.take().is_some() {
+                    self.web_edited();
+                }
+            }
+            WebCmd::FixtureMove(moves) => {
+                if !self.web_can_edit() {
+                    return;
+                }
+                let st = self.project.stage.clone();
+                let hw = st.width / 2.0;
+                let zmax = st.truss_front.max(st.truss_back).max(3.0) + 3.0;
+                for (id, x, y, z) in moves {
+                    let Some(f) = self.project.fixtures.iter_mut().find(|f| f.id == id) else {
+                        self.web_say(ts("Faro non trovato").into(), true);
+                        continue;
+                    };
+                    // the same limits as the plan of the window
+                    f.x = x.clamp(-hw - 0.5, hw + 0.5);
+                    f.y = y.clamp(-0.5, st.depth + 0.3);
+                    f.z = z.clamp(0.0, zmax);
+                }
+                // the saved positions follow at once, not at the next frame
+                self.follow_rig_moves();
+                self.push_project();
+            }
+        }
+    }
+
+    /// Positions and fixtures are not changed while the show plays.
+    fn web_can_edit(&mut self) -> bool {
+        if self.is_playing() {
+            self.web_say(ts("Ferma lo show per modificare posizioni e fari").into(), true);
+            return false;
+        }
+        true
+    }
+
+    /// Done changing something from the phone: with unsaved changes it asks how to keep them.
+    fn web_edited(&mut self) {
+        if self.is_dirty() {
+            self.web_save_pending = Some("edit");
         }
     }
 
@@ -149,19 +249,19 @@ impl App {
         let old = self.path.clone();
         let result = match mode {
             SaveMode::None => {
-                self.web_save_pending = false;
-                self.web_say(ts("Non salvato: l'orientamento vale finché LightSciò resta aperto").into(), false);
+                self.web_save_pending = None;
+                self.web_say(ts("Non salvato: le modifiche valgono finché LightSciò resta aperto").into(), false);
                 return;
             }
             SaveMode::Project => match old.clone() {
                 Some(p) => self.write_project(p),
-                None => Err(ts("Il progetto non è ancora un file: usa «Salva come nuovo progetto»").into()),
+                None => Err(ts("Il progetto non è ancora un file: usa «Salva una copia»").into()),
             },
             SaveMode::New => new_project_path(old.as_deref(), name).and_then(|p| self.write_project(p)),
         };
         match result {
             Ok(()) => {
-                self.web_save_pending = false;
+                self.web_save_pending = None;
                 let file = self.path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                 let mut msg = t(&format!("Salvato in «{}»", file));
                 // the computer may still open the old file when it is switched on
@@ -203,6 +303,10 @@ impl App {
                     "pan_home": f.pan_home.label(),
                     "pan_invert": f.pan_invert,
                     "tilt_invert": f.tilt_invert,
+                    "group_id": f.group,
+                    "x": f.x,
+                    "y": f.y,
+                    "z": f.z,
                 })
             })
             .collect();
@@ -211,6 +315,13 @@ impl App {
             let names: Vec<String> = self.project.fixtures.iter().filter(|f| c.ids.contains(&f.id)).map(|f| f.name.clone()).collect();
             json!({"step": c.step, "retry": c.retry, "names": names})
         });
+        let positions: Vec<Value> = self
+            .project
+            .positions
+            .iter()
+            .map(|p| json!({"id": p.id, "name": p.name, "aims": p.aims.iter().map(|a| json!({"fixture": a.fixture, "pan": a.pan, "tilt": a.tilt, "target": a.target})).collect::<Vec<_>>()}))
+            .collect();
+        let st = &self.project.stage;
         let protocols: Vec<Value> = [DmxProtocol::OpenDmx, DmxProtocol::EnttecPro].iter().map(|p| json!({"id": p, "label": p.label()})).collect();
         json!({
             "lang": if crate::i18n::is_english() { "en" } else { "it" },
@@ -218,7 +329,7 @@ impl App {
             "file": self.path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()),
             "unsaved": self.web_dirty.0,
             "can_save": self.path.is_some(),
-            "new_name": t(&format!("{} orientamento", self.project.name)),
+            "new_name": t(&format!("{} (copia)", self.project.name)),
             "midi": {
                 "connected": self.midi.conn.is_some(),
                 "port": self.midi.port_name,
@@ -236,6 +347,10 @@ impl App {
             "songs": songs,
             "lights": lights,
             "calib": calib,
+            "stage": {"width": st.width, "depth": st.depth},
+            "groups": self.project.groups.iter().filter(|g| self.project.fixtures.iter().any(|f| f.group == g.id)).map(|g| json!({"id": g.id, "name": g.label()})).collect::<Vec<_>>(),
+            "positions": positions,
+            "pos_edit": self.web_pos.as_ref().map(|(id, _)| *id),
             "save_pending": self.web_save_pending,
             "msg": {"id": self.web_msg.0, "text": self.web_msg.1, "error": self.web_msg.2},
         })
@@ -245,7 +360,7 @@ impl App {
     pub fn ui_web_remote(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new(ts("Controllo da telefono o tablet")).strong());
         ui.checkbox(&mut self.project.settings.web_remote, ts("Attiva la web app di controllo in rete locale")).on_hover_text(ts(
-            "Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, prova senza player. Non modifica lo show. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo).",
+            "Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, posizioni delle teste e fari sul palco (a show fermo), prova senza player. Non modifica brani e scene. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo).",
         ));
         if !self.project.settings.web_remote {
             return;

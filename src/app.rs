@@ -202,8 +202,13 @@ pub struct App {
     /// The server could not start (e.g. port taken): the message, and when to try again.
     pub web_error: Option<(String, Instant)>,
     pub web_snap_at: Instant,
-    /// An orientation found from the phone waits for "save / save as new / don't save".
-    pub web_save_pending: bool,
+    /// The phone asks "save / save a copy / not now": after an orientation found from it
+    /// (`"calib"`) or after changing positions or fixtures from it (`"edit"`).
+    pub web_save_pending: Option<&'static str>,
+    /// Saved position being edited from the phone: its id and how it was when opened.
+    pub web_pos: Option<(u32, crate::model::AimPosition)>,
+    /// Where the fixtures were at the last frame (id, place, hanging): see `follow_rig_moves`.
+    pub rig_seen: Vec<(u32, [f32; 3], bool)>,
     /// Last message for the phone: (number, text, is an error).
     pub web_msg: (u64, String, bool),
     /// Unsaved changes, looked at every few seconds for the phone (it serialises the project).
@@ -397,7 +402,9 @@ impl App {
             web_server: None,
             web_error: None,
             web_snap_at: Instant::now(),
-            web_save_pending: false,
+            web_save_pending: None,
+            web_pos: None,
+            rig_seen: vec![],
             web_msg: (0, String::new(), false),
             web_dirty: (false, Instant::now()),
             web_url: String::new(),
@@ -523,6 +530,14 @@ impl App {
                         app.pos_sel = Some(1);
                         app.sel_set = heads.into_iter().collect();
                         app.aim_position_at([0.0, 1.0, 1.2]);
+                        // LUCI_POSITIONS=plan: a second position, every position seen from above
+                        if std::env::var("LUCI_POSITIONS").is_ok_and(|v| v == "plan") {
+                            app.project.positions.push(AimPosition { id: 2, name: ts("Chitarrista").into(), aims: vec![] });
+                            app.pos_sel = Some(2);
+                            app.aim_position_at([-2.5, 2.0, 1.2]);
+                            app.pos_sel = Some(1);
+                            app.stage_mode = StageMode::Plan;
+                        }
                     }
                 }
                 "songs" => app.tab = Tab::Songs,
@@ -730,6 +745,10 @@ impl App {
         self.edit_def = None;
         self.info_def = None;
         self.pos_sel = None;
+        self.web_pos = None;
+        self.web_save_pending = None;
+        // another project: its heads are where its file says, nothing was moved
+        self.rig_seen.clear();
         self.aim_sent = None;
         self.adapt = None;
         self.rig_import = None;
@@ -1022,6 +1041,7 @@ impl eframe::App for App {
         self.auto_live_tick();
         self.sync_manual(&manual_before);
         self.web_tick(ctx);
+        self.follow_rig_moves();
         self.sync_aim_preview();
         let busy = self.is_playing() || !self.jobs.is_empty() || self.midi.conn.is_some();
         if busy {

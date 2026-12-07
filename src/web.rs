@@ -1,12 +1,14 @@
 //! Control web app on the local network, for the rack computer of the live: a page for
 //! phones and tablets with the live status, blackout, master intensity, the MIDI and DMX
 //! connections, the list of the lights with their DMX addresses (to set them on the
-//! fixtures), the orientation of the moving heads and the test without player.
-//! It never edits the show.
+//! fixtures), the orientation of the moving heads, the saved positions of the moving
+//! heads and where the fixtures are on stage (what changes from a concert to the next),
+//! and the test without player. It never edits the songs and their scenes; positions and
+//! fixtures are changed only while the show is not playing.
 //!
 //! What lives in the shared state of the output (transport, blackout, master, DMX status)
 //! is read and changed here directly, so it works even when the window is not drawing.
-//! The rest (MIDI connection, ports, orientation, saving) is queued for the window, which
+//! The rest (MIDI connection, ports, orientation, positions, fixtures, saving) is queued for the window, which
 //! also publishes a snapshot of what it knows (`WebState::snapshot`).
 
 use crate::live::{lock, SharedHandle, MAX_CUE_NOTE, NOTE_PLAY_FROM_START, NOTE_STOP};
@@ -21,12 +23,12 @@ const PAGE: &str = include_str!("web/index.html");
 /// Bigger requests are refused (the page only sends small commands).
 const MAX_BODY: u64 = 16 * 1024;
 
-/// How the result of an orientation search is kept.
+/// How the changes made from the phone are kept.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SaveMode {
-    /// Into the open project file.
+    /// Into the open project file (the usual save).
     Project,
-    /// Into a new file next to it (the open project then is the new file).
+    /// Into a copy next to it (the open project then is the copy).
     New,
     /// Not saved: valid until the program is closed.
     None,
@@ -45,6 +47,18 @@ pub enum WebCmd {
     CalibAnswer(PanHome),
     CalibCancel,
     Save { mode: SaveMode, name: String },
+    /// Ask how to keep the changes (the "save" button of the page).
+    SaveAsk,
+    /// Edit a saved position: its heads light up where it points.
+    PosOpen(u32),
+    /// Move the heads `ids` (all the heads of the position if empty) of the position being
+    /// edited, in degrees: `right` to the right seen from the audience, `back` towards the back.
+    PosNudge { ids: Vec<u32>, right: f32, back: f32 },
+    /// Put the position back as it was when opened.
+    PosRevert,
+    PosClose,
+    /// Place fixtures on stage, all together (a group): (id, x, y, z) in meters, see `FixtureInstance`.
+    FixtureMove(Vec<(u32, f32, f32, f32)>),
 }
 
 #[derive(Default)]
@@ -200,6 +214,14 @@ fn get_u32(v: &Value, k: &str) -> Result<u32, String> {
     v.get(k).and_then(|x| x.as_u64()).map(|x| x as u32).ok_or_else(|| format!("{k} missing"))
 }
 
+fn get_f32(v: &Value, k: &str) -> Result<f32, String> {
+    v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()).ok_or_else(|| format!("{k} missing"))
+}
+
+fn get_ids(v: &Value) -> Vec<u32> {
+    v.get("ids").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect()).unwrap_or_default()
+}
+
 fn get_str(v: &Value, k: &str) -> Result<String, String> {
     v.get(k).and_then(|x| x.as_str()).map(str::to_string).ok_or_else(|| format!("{k} missing"))
 }
@@ -217,7 +239,7 @@ pub fn parse_cmd(v: &Value) -> Result<WebCmd, String> {
             protocol: serde_json::from_value(v.get("protocol").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?,
         },
         "dmx_disconnect" => WebCmd::DmxDisconnect,
-        "calib_start" => WebCmd::CalibStart(v.get("ids").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect()).unwrap_or_default()),
+        "calib_start" => WebCmd::CalibStart(get_ids(v)),
         "calib_answer" => WebCmd::CalibAnswer(serde_json::from_value(v.get("dir").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?),
         "calib_cancel" => WebCmd::CalibCancel,
         "save" => WebCmd::Save {
@@ -229,6 +251,20 @@ pub fn parse_cmd(v: &Value) -> Result<WebCmd, String> {
             },
             name: v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         },
+        "save_ask" => WebCmd::SaveAsk,
+        "pos_open" => WebCmd::PosOpen(get_u32(v, "id")?),
+        // a few degrees at a time
+        "pos_nudge" => WebCmd::PosNudge { ids: get_ids(v), right: get_f32(v, "right")?.clamp(-20.0, 20.0), back: get_f32(v, "back")?.clamp(-20.0, 20.0) },
+        "pos_revert" => WebCmd::PosRevert,
+        "pos_close" => WebCmd::PosClose,
+        "fixture_move" => WebCmd::FixtureMove(
+            v.get("moves")
+                .and_then(|x| x.as_array())
+                .ok_or("moves missing")?
+                .iter()
+                .map(|m| Ok((get_u32(m, "id")?, get_f32(m, "x")?, get_f32(m, "y")?, get_f32(m, "z")?)))
+                .collect::<Result<Vec<_>, String>>()?,
+        ),
         other => return Err(format!("unknown command {other}")),
     })
 }
@@ -340,6 +376,22 @@ mod tests {
         post(port, r#"{"cmd":"calib_answer","dir":"Right"}"#);
         post(port, r#"{"cmd":"save","mode":"new","name":"Tour"}"#);
         assert_eq!(web_lock(&web).cmds, vec![WebCmd::CalibAnswer(PanHome::Right), WebCmd::Save { mode: SaveMode::New, name: "Tour".into() }]);
+        // positions and fixtures from the stage tab
+        web_lock(&web).cmds.clear();
+        post(port, r#"{"cmd":"pos_open","id":3}"#);
+        post(port, r#"{"cmd":"pos_nudge","ids":[],"right":-1,"back":99}"#);
+        post(port, r#"{"cmd":"fixture_move","moves":[{"id":2,"x":1.5,"y":3,"z":4.25},{"id":3,"x":-1,"y":3,"z":4.25}]}"#);
+        post(port, r#"{"cmd":"save_ask"}"#);
+        assert_eq!(
+            web_lock(&web).cmds,
+            vec![
+                WebCmd::PosOpen(3),
+                WebCmd::PosNudge { ids: vec![], right: -1.0, back: 20.0 },
+                WebCmd::FixtureMove(vec![(2, 1.5, 3.0, 4.25), (3, -1.0, 3.0, 4.25)]),
+                WebCmd::SaveAsk
+            ]
+        );
+        assert!(post(port, r#"{"cmd":"fixture_move","moves":[{"id":2,"x":1}]}"#).starts_with("HTTP/1.1 400"));
         // nonsense is refused
         assert!(post(port, r#"{"cmd":"format_disk"}"#).starts_with("HTTP/1.1 400"));
         assert!(post(port, "not json").starts_with("HTTP/1.1 400"));

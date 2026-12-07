@@ -301,7 +301,8 @@ impl App {
                     let mut sel = self.sel_fixture;
                     let mut set = std::mem::take(&mut self.sel_set);
                     let mut drag = self.plan_drag.take();
-                    let moved = stage::draw_plan(ui, vec2(avail.x, avail.y - 24.0), &mut self.project, &self.catalog, &self.states, &mut sel, &mut set, &mut drag);
+                    let marks = self.plan_marks();
+                    let moved = stage::draw_plan(ui, vec2(avail.x, avail.y - 24.0), &mut self.project, &self.catalog, &self.states, &mut sel, &mut set, &mut drag, &marks);
                     self.sel_fixture = sel;
                     self.sel_set = set;
                     self.plan_drag = drag;
@@ -324,7 +325,7 @@ impl App {
                 StageMode::Perspective => {
                     // with a position open, a click on the stage aims the heads there
                     let editing = self.show_positions && self.pos_sel.and_then(|id| self.project.position(id)).is_some();
-                    let pick = editing.then_some(self.pos_height);
+                    let pick = editing.then(|| self.click_height());
                     let marks = if editing { self.position_marks() } else { vec![] };
                     match stage::draw_perspective(ui, vec2(avail.x, avail.y - 24.0), &self.project, &self.catalog, &self.states, self.sel_fixture, t, pick, &marks, &mut self.gobos) {
                         Some(stage::StageClick::Fixture(id)) => {

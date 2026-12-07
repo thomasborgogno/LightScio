@@ -264,6 +264,28 @@ impl Project {
         id
     }
 
+    /// After the fixtures `ids` were moved on stage (or hung / set on the floor): their aims
+    /// in the saved positions point again at the same point on stage. Aims without a point
+    /// (pointing in the air) keep their direction.
+    pub fn reaim_positions(&mut self, ids: &[u32]) {
+        for p in &mut self.positions {
+            for a in p.aims.iter_mut().filter(|a| ids.contains(&a.fixture)) {
+                let (Some(t), Some(f)) = (a.target, self.fixtures.iter().find(|f| f.id == a.fixture)) else { continue };
+                (a.pan, a.tilt) = aim_at_near(f, t, a.pan);
+            }
+        }
+    }
+
+    /// After pan / tilt of `ids` in the position at `pi` were set by hand: see `Aim::retarget`.
+    pub fn retarget_aims(&mut self, pi: usize, ids: &[u32]) {
+        let Some(p) = self.positions.get_mut(pi) else { return };
+        for a in p.aims.iter_mut().filter(|a| ids.contains(&a.fixture)) {
+            if let Some(f) = self.fixtures.iter().find(|f| f.id == a.fixture) {
+                a.retarget(f);
+            }
+        }
+    }
+
     /// After fixtures got another model: the channels set by hand in the scenes
     /// move to the channel of the new model that does the same thing; the others
     /// are dropped. `old` is the model each fixture had (by fixture id).

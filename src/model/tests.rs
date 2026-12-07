@@ -211,3 +211,59 @@ fn an_old_red_and_blue_song_opens_with_mixed_colours() {
     let s: Song = serde_json::from_value(v).unwrap();
     assert_eq!(s.mood, ColorMood::Mixed);
 }
+
+/// A moving head on the truss aimed at the singer, and the point its beam falls on.
+fn head_on_the_singer() -> (Project, [f32; 3]) {
+    let mut p = Project::default();
+    p.fixtures.push(FixtureInstance { id: 7, name: "Testa".into(), address: 1, x: -2.0, y: 4.0, z: 4.5, hanging: true, ..Default::default() });
+    let singer = [0.5, 1.5, 1.2];
+    let (pan, tilt) = aim_at(&p.fixtures[0], singer);
+    p.positions.push(AimPosition { id: 1, name: "Cantante".into(), aims: vec![Aim { fixture: 7, pan, tilt, target: Some(singer) }] });
+    (p, singer)
+}
+
+fn falls_on(p: &Project) -> [f32; 3] {
+    let (f, a) = (&p.fixtures[0], &p.positions[0].aims[0]);
+    beam_hit(f, a.pan, a.tilt, a.target.unwrap()[2]).unwrap()
+}
+
+fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3)
+}
+
+#[test]
+fn a_moved_head_points_again_at_the_same_place() {
+    let (mut p, singer) = head_on_the_singer();
+    assert!(near(falls_on(&p), singer));
+    p.fixtures[0].x = 1.5;
+    p.fixtures[0].y = 5.0;
+    p.fixtures[0].z = 5.5;
+    p.reaim_positions(&[7]);
+    assert!(near(falls_on(&p), singer), "{:?}", falls_on(&p));
+    // heads that did not move are left alone
+    let before = p.positions[0].aims[0].clone();
+    p.reaim_positions(&[8]);
+    assert_eq!(p.positions[0].aims[0], before);
+}
+
+#[test]
+fn a_head_set_by_hand_follows_too() {
+    let (mut p, _) = head_on_the_singer();
+    p.positions[0].aims[0].pan += 4.0;
+    p.positions[0].aims[0].tilt -= 3.0;
+    p.retarget_aims(0, &[7]);
+    let spot = p.positions[0].aims[0].target.expect("still on stage");
+    assert!((spot[2] - 1.2).abs() < 1e-4, "same height as before");
+    assert!(near(falls_on(&p), spot));
+    p.fixtures[0].x = 2.0;
+    p.reaim_positions(&[7]);
+    assert!(near(falls_on(&p), spot));
+    // pointing in the air: no point, the direction stays when the head moves
+    let a = &mut p.positions[0].aims[0];
+    (a.pan, a.tilt) = (0.0, 170.0);
+    p.retarget_aims(0, &[7]);
+    assert_eq!(p.positions[0].aims[0].target, None);
+    p.fixtures[0].x = -3.0;
+    p.reaim_positions(&[7]);
+    assert_eq!((p.positions[0].aims[0].pan, p.positions[0].aims[0].tilt), (0.0, 170.0));
+}

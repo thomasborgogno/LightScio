@@ -116,6 +116,63 @@ impl AimPosition {
     }
 }
 
+fn wrap180(a: f32) -> f32 {
+    (a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Direction of the beam of a head at (pan, tilt), directions on stage (x, depth, height).
+pub fn beam_vector(pan: f32, tilt: f32, hanging: bool) -> [f32; 3] {
+    let t = tilt.to_radians();
+    let p = pan.to_radians();
+    let z = if hanging { -t.cos() } else { t.cos() };
+    [t.sin() * p.sin(), -t.sin() * p.cos(), z]
+}
+
+/// Pan and tilt that point a fixture at a point on stage (inverse of `beam_vector`).
+/// Of the two equivalent answers, the one with the pan nearer to `near`.
+pub fn aim_at_near(f: &FixtureInstance, target: [f32; 3], near: f32) -> (f32, f32) {
+    let v = [target[0] - f.x, target[1] - f.y, target[2] - f.z];
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-4);
+    let up = if f.hanging { -v[2] / len } else { v[2] / len };
+    let tilt = up.clamp(-1.0, 1.0).acos().to_degrees();
+    let pan = v[0].atan2(-v[1]).to_degrees();
+    let alt = (wrap180(pan + 180.0), -tilt);
+    let off = |p: f32| wrap180(p - near).abs();
+    if off(alt.0) < off(pan) {
+        alt
+    } else {
+        (pan, tilt)
+    }
+}
+
+/// Pan and tilt that point a fixture at a point on stage, the pan nearer to its rest pan.
+pub fn aim_at(f: &FixtureInstance, target: [f32; 3]) -> (f32, f32) {
+    aim_at_near(f, target, f.aim_pan)
+}
+
+/// Where the beam of a head at (pan, tilt) meets the horizontal plane at `height`, if it
+/// goes there (not behind the head, not almost parallel, not too far away).
+pub fn beam_hit(f: &FixtureInstance, pan: f32, tilt: f32, height: f32) -> Option<[f32; 3]> {
+    let d = beam_vector(pan, tilt, f.hanging);
+    if d[2].abs() < 1e-3 {
+        return None;
+    }
+    let k = (height - f.z) / d[2];
+    if !(0.05..=60.0).contains(&k) {
+        return None;
+    }
+    Some([f.x + d[0] * k, f.y + d[1] * k, height])
+}
+
+impl Aim {
+    /// After pan / tilt were set by hand: the point the beam now falls on (at the height of
+    /// the old point, else on the floor), so that the aim follows the head when it is moved.
+    pub fn retarget(&mut self, f: &FixtureInstance) {
+        let h = self.target.map(|t| t[2]).unwrap_or(0.0);
+        self.target = beam_hit(f, self.pan, self.tilt, h).or_else(|| beam_hit(f, self.pan, self.tilt, 0.0));
+    }
+}
+
 /// Where a moving head points at the centre of its pan, as seen from the audience. It
 /// depends on how the head is mounted (e.g. with the display towards the audience to
 /// hide the cables, the centre of the pan points to one side).

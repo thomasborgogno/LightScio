@@ -48,14 +48,19 @@ label.field { display: grid; gap: 4px; font-size: 13px; color: var(--dim); }
 #blackout.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
 .big-val { font: 700 20px ui-monospace, Menlo, monospace; min-width: 64px; text-align: right; }
-.light { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.light { display: grid; grid-template-columns: 56px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.light .caret { color: var(--dim); font-size: 20px; transition: transform .15s; }
+.light.open .caret { transform: rotate(90deg); }
+.light .more { grid-column: 1 / -1; display: none; padding: 0 0 6px 64px; }
+.light.open .more { display: block; }
+.light .lname { cursor: pointer; min-width: 0; }
 .light:first-child { border-top: 0; }
 .addr { font: 800 18px ui-monospace, Menlo, monospace; color: var(--accent); }
-.addr small { display: block; font: 600 12px system-ui, sans-serif; color: var(--dim); }
+.addr small { font: 600 12px system-ui, sans-serif; color: var(--dim); }
 .light b { display: block; overflow-wrap: anywhere; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--dim); }
-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-template-columns: repeat(4, 1fr); background: #101018; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-template-columns: repeat(5, 1fr); background: #101018; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 nav button { border: 0; border-radius: 0; background: none; min-height: 62px; display: grid; place-items: center; gap: 2px; padding: 6px 2px; color: var(--dim); font-size: 12px; font-weight: 600; }
 nav button span { font-size: 21px; line-height: 1; }
 nav button.on { color: var(--accent); }
@@ -69,6 +74,27 @@ nav button.on { color: var(--accent); }
 .check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .check input { width: 22px; height: 22px; accent-color: var(--accent); }
 .warnbox { background: rgba(240,166,60,.12); color: var(--warn); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+#saveBtn { display: none; min-height: 36px; padding: 0 12px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-size: 13px; }
+#saveBtn.on { display: inline-flex; align-items: center; }
+.list { display: grid; gap: 8px; }
+.list button { text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.list button small { color: var(--dim); font-weight: 400; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.seg button.on, .heads button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.heads { display: flex; flex-wrap: wrap; gap: 6px; }
+.heads button { min-height: 38px; padding: 0 12px; font-size: 14px; }
+.dpad { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-areas: ". back ." "left . right" ". aud ."; gap: 8px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.dpad button { min-height: 66px; font-size: 15px; }
+.vals { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 14px; font-size: 14px; }
+.vals span:nth-child(3n+2), .vals span:nth-child(3n) { font-family: ui-monospace, Menlo, monospace; text-align: right; }
+.plan svg { width: 100%; height: auto; display: block; background: #101018; border-radius: 10px; }
+.plan .fx { touch-action: none; cursor: grab; }
+.coords { display: grid; grid-template-columns: auto 44px 1fr 44px; gap: 8px; align-items: center; }
+.coords input { text-align: center; min-height: 44px; font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; width: 100%; }
+.coords label { font-size: 14px; color: var(--dim); }
+.copybox { display: none; gap: 8px; }
+.copybox.on { display: grid; }
+button.link { background: none; border-color: transparent; color: var(--dim); font-weight: 500; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 20; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; max-width: 92vw; display: none; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 #toast.err { border-color: var(--bad); color: #ffc4c4; }
 
@@ -88,6 +114,7 @@ nav button.on { color: var(--accent); }
 <body>
 <header>
   <div class="name"><span id="project">LightSciò</span><small id="file"></small></div>
+  <button id="saveBtn" data-t>💾 Salva</button>
   <span class="chip"><span class="dot" id="midiDot"></span>MIDI</span>
   <span class="chip"><span class="dot" id="dmxDot"></span>DMX</span>
 </header>
@@ -143,6 +170,32 @@ nav button.on { color: var(--accent); }
     </div>
   </section>
 
+  <!-- STAGE: positions of the moving heads and fixtures on stage -->
+  <section class="tab" id="tab-stage">
+    <div class="warnbox wide" id="stageLocked" data-t>Lo show è in onda: fermalo per modificare posizioni e fari.</div>
+    <div class="card wide" id="posCard">
+      <h2 data-t>Posizioni teste mobili</h2>
+      <div class="muted" data-t>Scegli una posizione: le sue teste si accendono dove puntano e le sposti guardando il palco.</div>
+      <div class="list" id="posList"></div>
+    </div>
+    <div class="card wide">
+      <h2 data-t>Fari sul palco (visti dall'alto)</h2>
+      <div class="muted" data-t>Trascina un faro (o un gruppo) dove è montato stasera: le teste ripuntano da sole le posizioni sugli stessi punti del palco.</div>
+      <div class="plan" id="plan"></div>
+      <div class="row">
+        <label class="field grow"><span data-t>Gruppo</span><select id="grpSel"></select></label>
+        <label class="field grow"><span data-t>Faro</span><select id="fxSel"></select></label>
+      </div>
+      <div class="muted" id="grpHint" data-t>Con un gruppo scelto, trascinamento, − / + e valori spostano tutto il gruppo insieme.</div>
+      <div class="coords" id="fxCoords">
+        <label data-t>Destra/sinistra</label><button class="icon" data-dc="x" data-d="-0.1">−</button><input id="fx_x" type="number" step="0.05" inputmode="decimal"><button class="icon" data-dc="x" data-d="0.1">+</button>
+        <label data-t>Profondità</label><button class="icon" data-dc="y" data-d="-0.1">−</button><input id="fx_y" type="number" step="0.05" inputmode="decimal"><button class="icon" data-dc="y" data-d="0.1">+</button>
+        <label data-t>Altezza</label><button class="icon" data-dc="z" data-d="-0.1">−</button><input id="fx_z" type="number" step="0.05" inputmode="decimal"><button class="icon" data-dc="z" data-d="0.1">+</button>
+      </div>
+      <div class="muted" data-t>Metri: destra/sinistra dal centro visto dal pubblico, profondità dal bordo del palco, altezza da terra.</div>
+    </div>
+  </section>
+
   <!-- MORE -->
   <section class="tab" id="tab-more">
     <div class="card wide">
@@ -166,6 +219,7 @@ nav button.on { color: var(--accent); }
   <button class="on" data-tab="live"><span>●</span><b data-t>Live</b></button>
   <button data-tab="conn"><span>⇄</span><b data-t>Collegamenti</b></button>
   <button data-tab="lights"><span>💡</span><b data-t>Fari</b></button>
+  <button data-tab="stage"><span>🎯</span><b data-t>Palco</b></button>
   <button data-tab="more"><span>⋯</span><b data-t>Altro</b></button>
 </nav>
 
@@ -193,14 +247,38 @@ nav button.on { color: var(--accent); }
   <button id="calibCancel" data-t>Annulla</button>
 </div></div>
 
-<!-- keep the result -->
+<!-- edit a saved position -->
+<div class="overlay" id="posSheet"><div class="sheet">
+  <h3 id="posTitle"></h3>
+  <div class="muted" data-t>Le teste sono accese dove punta la posizione: spostale guardando il palco.</div>
+  <div class="heads" id="posHeads"></div>
+  <div class="seg" id="posStep">
+    <button data-step="5">5°</button><button data-step="1" class="on">1°</button><button data-step="0.25">0,25°</button>
+  </div>
+  <div class="stagebox" data-t>▲ FONDALE ▲</div>
+  <div class="dpad">
+    <button style="grid-area:back" data-nudge="back" data-t>▲ verso il fondale</button>
+    <button style="grid-area:left" data-nudge="left" data-t>◀ sinistra</button>
+    <button style="grid-area:right" data-nudge="right" data-t>destra ▶</button>
+    <button style="grid-area:aud" data-nudge="aud" data-t>▼ verso il pubblico</button>
+  </div>
+  <div class="stagebox" data-t>▼ PUBBLICO (tu) ▼</div>
+  <div class="vals" id="posVals"></div>
+  <div class="row"><button class="grow" id="posRevert" data-t>↺ Annulla le modifiche</button><button class="grow primary" id="posDone" data-t>✓ Fine</button></div>
+</div></div>
+
+<!-- keep the changes -->
 <div class="overlay" id="saveSheet"><div class="sheet">
-  <h3 data-t>Orientamento trovato</h3>
-  <div class="muted" data-t>Lo show punta già nella direzione giusta. Come vuoi tenerlo?</div>
+  <h3 id="saveTitle"></h3>
+  <div class="muted" id="saveText"></div>
   <button class="primary" id="saveProject"></button>
-  <label class="field"><span data-t>Nome del nuovo progetto</span><input type="text" id="newName"></label>
-  <button id="saveNew" data-t>Salva come nuovo progetto</button>
-  <button id="saveNone" data-t>Non salvare (vale finché LightSciò resta aperto)</button>
+  <button id="saveCopyOpen" data-t>Salva una copia…</button>
+  <div class="copybox" id="copyBox">
+    <label class="field"><span data-t>Nome della copia</span><input type="text" id="newName"></label>
+    <div class="muted" data-t>La copia va nella stessa cartella e da qui in poi lavori su quella.</div>
+    <button id="saveNew" data-t>Salva la copia</button>
+  </div>
+  <button class="link" id="saveNone" data-t>Non ora</button>
 </div></div>
 
 <div id="toast"></div>
@@ -222,8 +300,7 @@ const EN = {
   "▲ FONDALE ▲": "▲ BACK ▲", "modo {}": "mode {}", "verso il fondale": "towards the back", "verso sinistra": "to the left", "verso destra": "to the right", "verso il pubblico": "towards the audience",
   "Dovrebbero aver girato di un quarto, a destra o a sinistra di prima. Riprova, o controlla l'estensione del pan del modello.": "They should have turned by a quarter, to the right or to the left of before. Try again, or check the pan range of the model.",
   "Orientamento trovato": "Orientation found", "Lo show punta già nella direzione giusta. Come vuoi tenerlo?": "The show already points the right way. How do you want to keep it?",
-  "Nome del nuovo progetto": "Name of the new project", "Salva come nuovo progetto": "Save as a new project",
-  "Non salvare (vale finché LightSciò resta aperto)": "Don't save (valid while LightSciò stays open)", "Cerca…": "Search…",
+  "Cerca…": "Search…",
   "● IN ONDA": "● ON AIR", "■ FERMO": "■ STOPPED", "Comandato dal MIDI esterno": "Driven by the external MIDI",
   "In attesa di MIDI dal player delle basi": "Waiting for MIDI from the backing-track player", "Ultimo messaggio MIDI {} s fa": "Last MIDI message {} s ago",
   "prima della prima scena": "before the first scene", "Scena {}": "Scene {}", "In ascolto su {}": "Listening on {}", "Non in ascolto": "Not listening",
@@ -233,9 +310,27 @@ const EN = {
   "Orientamento 1/2": "Orientation 1/2", "Orientamento 2/2": "Orientation 2/2",
   "Le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico?": "The heads are at the centre of their pan, tilted and lit. Where do they point, seen from the audience?",
   "Ora il pan ha girato di un quarto. Dove puntano adesso?": "The pan has now turned by a quarter. Where do they point now?",
-  "Salva nel progetto ({})": "Save into the project ({})", "Salva nel progetto": "Save into the project", "Nessuna testa mobile": "No moving heads",
+  "Nessuna testa mobile": "No moving heads",
   "Lo show è in onda dal MIDI: comandare le luci da qui?": "The show is on air from MIDI: drive the lights from here?",
   "modifiche non salvate": "unsaved changes", "nessuna": "none", "Gruppo": "Group",
+  "💾 Salva": "💾 Save", "💾 Salva ({})": "💾 Save ({})", "Palco": "Stage",
+  "Lo show è in onda: fermalo per modificare posizioni e fari.": "The show is on air: stop it to change positions and fixtures.",
+  "Posizioni teste mobili": "Moving-head positions",
+  "Scegli una posizione: le sue teste si accendono dove puntano e le sposti guardando il palco.": "Pick a position: its heads light up where they point and you move them watching the stage.",
+  "Nessuna posizione: si creano dal computer, nella scheda Fari e palco.": "No positions: they are created on the computer, in the Lights & stage tab.",
+  "Fari sul palco (visti dall'alto)": "Fixtures on stage (seen from above)",
+  "Trascina un faro (o un gruppo) dove è montato stasera: le teste ripuntano da sole le posizioni sugli stessi punti del palco.": "Drag a fixture (or a group) to where it is mounted tonight: the heads aim their positions at the same points of the stage by themselves.",
+  "Con un gruppo scelto, trascinamento, − / + e valori spostano tutto il gruppo insieme.": "With a group chosen, dragging, − / + and the values move the whole group together.",
+  "— nessuno —": "— none —", "{} fari": "{} fixtures",
+  "Faro": "Fixture", "Dettagli": "Details", "Destra/sinistra": "Right/left", "Profondità": "Depth", "Altezza": "Height",
+  "Metri: destra/sinistra dal centro visto dal pubblico, profondità dal bordo del palco, altezza da terra.": "Meters: right/left from the centre seen from the audience, depth from the edge of the stage, height from the floor.",
+  "FONDALE": "BACK", "PUBBLICO": "AUDIENCE", "{} teste": "{} heads", "Tutte": "All", "in aria": "in the air",
+  "Le teste sono accese dove punta la posizione: spostale guardando il palco.": "The heads are lit where the position points: move them watching the stage.",
+  "▲ verso il fondale": "▲ towards the back", "◀ sinistra": "◀ left", "destra ▶": "right ▶", "▼ verso il pubblico": "▼ towards the audience",
+  "↺ Annulla le modifiche": "↺ Undo the changes", "✓ Fine": "✓ Done",
+  "Salvare le modifiche?": "Save the changes?", "Lo show usa già le modifiche. Come vuoi tenerle?": "The show already uses the changes. How do you want to keep them?",
+  "Salva una copia…": "Save a copy…", "Nome della copia": "Name of the copy", "Salva la copia": "Save the copy", "Non ora": "Not now",
+  "La copia va nella stessa cartella e da qui in poi lavori su quella.": "The copy goes in the same folder and from now on you work on it.",
 };
 let lang = "it";
 const T = (s, ...a) => { let r = (lang === "en" && EN[s]) || s; for (const x of a) r = r.replace("{}", x); return r; };
@@ -324,20 +419,28 @@ function render() {
       : T("Ora il pan ha girato di un quarto. Dove puntano adesso?")) + (C.names ? "  (" + C.names.join(", ") + ")" : "");
     $("calibRetry").style.display = C.retry ? "" : "none";
   }
-  $("saveSheet").classList.toggle("on", !!S.save_pending && !C);
-  if (S.save_pending) {
-    $("saveProject").textContent = S.file ? T("Salva nel progetto ({})", S.file) : T("Salva nel progetto");
+  renderStage();
+  // keep the changes: save (the usual), or a copy
+  const SP = S.save_pending;
+  $("saveSheet").classList.toggle("on", !!SP && !C && S.pos_edit == null);
+  $("saveBtn").classList.toggle("on", !!S.unsaved && !SP);
+  if (SP) {
+    $("saveTitle").textContent = SP === "calib" ? T("Orientamento trovato") : T("Salvare le modifiche?");
+    $("saveText").textContent = SP === "calib" ? T("Lo show punta già nella direzione giusta. Come vuoi tenerlo?") : T("Lo show usa già le modifiche. Come vuoi tenerle?");
+    $("saveProject").textContent = S.file ? T("💾 Salva ({})", S.file) : T("💾 Salva");
     $("saveProject").disabled = !S.can_save;
+    if (!S.can_save) $("copyBox").classList.add("on");
     if (!$("newName").value) $("newName").value = S.new_name || "";
-  }
+  } else if (document.activeElement !== $("newName")) { $("copyBox").classList.remove("on"); $("newName").value = ""; }
   // messages of the window (saved, errors)
   if (S.msg && S.msg.id !== lastMsg) { if (lastMsg !== null && S.msg.text) toast(S.msg.text, S.msg.error); lastMsg = S.msg.id; }
 }
 
 let lightsKey = "";
+const lightsOpen = new Set(); // fixtures whose details are shown
 function renderLights() {
   const q = $("filter").value.trim().toLowerCase();
-  const key = JSON.stringify(S.lights) + q + lang;
+  const key = JSON.stringify(S.lights) + q + lang + [...lightsOpen].join();
   if (key === lightsKey) return;
   lightsKey = key;
   const rows = (S.lights || []).filter(l => !q || (l.name + " " + l.model + " " + l.group + " " + l.start).toLowerCase().includes(q));
@@ -346,11 +449,130 @@ function renderLights() {
     if (l.mode) tags.unshift(T("modo {}", l.mode));
     if (l.moving) { tags.push(T("centro del pan {}", l.pan_home)); if (l.pan_invert) tags.push(T("pan invertito")); if (l.tilt_invert) tags.push(T("tilt invertito")); }
     const a = String(l.start).padStart(3, "0"), b = String(l.end).padStart(3, "0");
-    return `<div class="light"><div class="addr">${a}<small>→ ${b}</small></div>
-      <div><b>${esc(l.name)}</b><span class="muted">${esc(l.model)}</span><div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div></div>
-      <button class="icon" data-identify="${l.id}" title="${esc(T("Identifica"))}">💡</button></div>`;
+    // only the start address, the name and Identify; the rest behind the caret
+    return `<div class="light${lightsOpen.has(l.id) ? " open" : ""}"><div class="addr">${a}</div>
+      <b class="lname" data-toggle="${l.id}">${esc(l.name)}</b>
+      <button class="icon caret" data-toggle="${l.id}" aria-label="${esc(T("Dettagli"))}">▸</button>
+      <button class="icon" data-identify="${l.id}" title="${esc(T("Identifica"))}">💡</button>
+      <div class="more"><div class="addr"><small>${a} → ${b}</small></div><span class="muted">${esc(l.model)}</span><div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div></div></div>`;
   }).join("") : `<div class="muted">${esc(T("Nessun faro"))}</div>`;
 }
+
+// ---------- stage: positions of the moving heads and fixtures seen from above
+const playing = () => !!(S && S.live && S.live.playing);
+const lightOf = id => (S.lights || []).find(l => l.id === id);
+const deg = v => (Math.round(v * 100) / 100).toFixed(2).replace(/\.?0+$/, "") + "°";
+let posKey = "", posFor = null, posSel = new Set(), posStep = 1;
+let fxSelId = null, grpSelId = null, planKey = "", drag = null;
+// the fixtures that move together: the chosen group, else the chosen fixture
+const members = () => grpSelId != null ? (S.lights || []).filter(l => l.group_id === grpSelId).map(l => l.id) : (fxSelId != null ? [fxSelId] : []);
+const overrides = new Map(); // fixture id → {x, y, z, until, sent}: moved here, not yet in the snapshot
+
+function renderStage() {
+  const lock = playing();
+  $("stageLocked").style.display = lock ? "" : "none";
+  // list of positions
+  const P = S.positions || [];
+  const key = JSON.stringify(P.map(p => [p.id, p.name, p.aims.length])) + lock + lang;
+  if (key !== posKey) {
+    posKey = key;
+    $("posList").innerHTML = P.length ? P.map(p => `<button data-pos="${p.id}" ${lock ? "disabled" : ""}><span>${esc(p.name)}</span><small>${esc(T("{} teste", p.aims.length))}</small></button>`).join("")
+      : `<div class="muted">${esc(T("Nessuna posizione: si creano dal computer, nella scheda Fari e palco."))}</div>`;
+  }
+  $("posCard").style.display = (S.lights || []).some(l => l.moving) ? "" : "none";
+  renderPosSheet();
+  // fixtures
+  const now = Date.now();
+  for (const [id, o] of overrides) if (o.until && now > o.until) overrides.delete(id);
+  const L = S.lights || [];
+  const G = (S.groups || []).filter(g => L.some(l => l.group_id === g.id));
+  if (grpSelId != null && !G.some(g => g.id === grpSelId)) grpSelId = null;
+  if (fxSelId == null || !lightOf(fxSelId)) fxSelId = (L.find(l => l.moving) || L[0] || {}).id ?? null;
+  fill($("grpSel"), [["", T("— nessuno —")], ...G.map(g => [g.id, `${g.name} (${T("{} fari", L.filter(l => l.group_id === g.id).length)})`])], grpSelId ?? "");
+  fill($("fxSel"), L.map(l => [l.id, `${l.name} · ${l.start}`]), fxSelId);
+  renderPlan();
+  renderFx();
+}
+
+function renderPosSheet() {
+  const pos = (S.positions || []).find(p => p.id === S.pos_edit);
+  $("posSheet").classList.toggle("on", !!pos && !S.calib);
+  if (!pos) { posFor = null; return; }
+  if (posFor !== pos.id) { posFor = pos.id; posSel = new Set(); }
+  $("posTitle").textContent = pos.name;
+  const heads = pos.aims.map(a => a.fixture);
+  for (const id of [...posSel]) if (!heads.includes(id)) posSel.delete(id);
+  $("posHeads").innerHTML = `<button data-head="all" class="${posSel.size ? "" : "on"}">${esc(T("Tutte"))}</button>` +
+    heads.map(id => `<button data-head="${id}" class="${posSel.has(id) ? "on" : ""}">${esc((lightOf(id) || {}).name || "?")}</button>`).join("");
+  $("posVals").innerHTML = pos.aims.map(a => `<span>${esc((lightOf(a.fixture) || {}).name || "?")}</span><span>pan ${deg(a.pan)}</span><span>tilt ${deg(a.tilt)}</span>`).join("");
+  document.querySelectorAll("#posStep button").forEach(b => b.classList.toggle("on", Number(b.dataset.step) === posStep));
+}
+
+// what the plan shows: the snapshot, with the fixtures being moved here where the finger is
+const fixtures = () => (S.lights || []).map(l => { const o = overrides.get(l.id); return o ? { ...l, x: o.x, y: o.y, z: o.z } : l; });
+const planSvg = () => $("plan").querySelector("svg");
+
+function renderPlan() {
+  const st = S.stage || { width: 10, depth: 6 }, hw = st.width / 2, d = st.depth;
+  const F = fixtures();
+  const sel = F.find(f => f.id === fxSelId);
+  // where the selected head points in the saved positions
+  const targets = sel && sel.moving ? (S.positions || []).flatMap(p => p.aims.filter(a => a.fixture === sel.id && a.target).map(a => ({ name: p.name, t: a.target }))) : [];
+  const M = members();
+  const key = JSON.stringify([st, F.map(f => [f.id, f.x, f.y, f.moving, f.name]), fxSelId, M, targets, lang]);
+  if (key === planKey) return;
+  planKey = key;
+  if (!planSvg()) $("plan").innerHTML = `<svg xmlns="http://www.w3.org/2000/svg"></svg>`;
+  const svg = planSvg();
+  svg.setAttribute("viewBox", `${-hw - 0.8} ${-(d + 0.7)} ${st.width + 1.6} ${d + 1.6}`);
+  let g = `<rect x="${-hw}" y="${-d}" width="${st.width}" height="${d}" fill="#17172a" stroke="#34344a" stroke-width="0.03"/>`;
+  for (let x = Math.ceil(-hw); x <= hw; x++) g += `<line x1="${x}" y1="${-d}" x2="${x}" y2="0" stroke="#22223a" stroke-width="0.015"/>`;
+  for (let y = 1; y < d; y++) g += `<line x1="${-hw}" y1="${-y}" x2="${hw}" y2="${-y}" stroke="#22223a" stroke-width="0.015"/>`;
+  g += `<text x="0" y="${-d - 0.25}" font-size="0.26" fill="#9a9aae" text-anchor="middle">${esc(T("FONDALE"))}</text>`;
+  g += `<text x="0" y="0.6" font-size="0.26" fill="#9a9aae" text-anchor="middle">${esc(T("PUBBLICO"))}</text>`;
+  for (const { name, t } of targets) {
+    g += `<line x1="${sel.x}" y1="${-sel.y}" x2="${t[0]}" y2="${-t[1]}" stroke="#f0a020" stroke-width="0.025" stroke-dasharray="0.1 0.08" opacity="0.6"/>`;
+    g += `<path d="M${t[0] - 0.12} ${-t[1] - 0.12}L${t[0] + 0.12} ${-t[1] + 0.12}M${t[0] - 0.12} ${-t[1] + 0.12}L${t[0] + 0.12} ${-t[1] - 0.12}" stroke="#f0a020" stroke-width="0.04"/>`;
+    g += `<text x="${t[0] + 0.16}" y="${-t[1] + 0.07}" font-size="0.2" fill="#f0a020">${esc(name)}</text>`;
+  }
+  for (const f of [...F].sort((a, b) => (M.includes(a.id) + (a.id === fxSelId)) - (M.includes(b.id) + (b.id === fxSelId)))) {
+    const on = f.id === fxSelId, inGroup = M.includes(f.id);
+    g += `<g class="fx" data-fx="${f.id}" transform="translate(${f.x} ${-f.y})">
+      <circle r="0.42" fill="transparent"/>
+      ${inGroup && !on ? `<circle r="0.27" fill="none" stroke="#fff" stroke-width="0.03" stroke-dasharray="0.06 0.05"/>` : ""}
+      <circle r="${f.moving ? 0.17 : 0.13}" fill="${f.moving ? "#f0a020" : "#7a8cc0"}" stroke="${on ? "#fff" : "#0b0b11"}" stroke-width="${on ? 0.06 : 0.03}"/>
+      <text y="0.4" font-size="0.19" fill="${on ? "#fff" : "#9a9aae"}" text-anchor="middle">${esc(f.name)}</text></g>`;
+  }
+  svg.innerHTML = g;
+}
+
+function renderFx() {
+  const f = fixtures().find(x => x.id === fxSelId);
+  const lock = playing() || !f;
+  document.querySelectorAll("#fxCoords button").forEach(b => b.disabled = lock);
+  for (const k of ["x", "y", "z"]) {
+    const el = $("fx_" + k);
+    el.disabled = lock;
+    if (document.activeElement !== el) el.value = f ? (Math.round(f[k] * 100) / 100).toString() : "";
+  }
+}
+
+// fixtures moved here (one, or a group together): shown at once, sent a few times a second while dragging
+let movesSent = 0;
+function moveFixtures(list, final) {
+  const st = S.stage || { width: 10, depth: 6 };
+  const r = v => final ? Math.round(v * 20) / 20 : Math.round(v * 100) / 100;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const moves = list.map(o => ({ id: o.id, x: r(clamp(o.x, -st.width / 2 - 0.5, st.width / 2 + 0.5)), y: r(clamp(o.y, -0.5, st.depth + 0.3)), z: r(Math.max(0, o.z)) }));
+  for (const m of moves) overrides.set(m.id, { x: m.x, y: m.y, z: m.z, until: final ? Date.now() + 1500 : 0 });
+  renderPlan(); renderFx();
+  if (final || Date.now() - movesSent > 150) {
+    movesSent = Date.now();
+    cmd({ cmd: "fixture_move", moves }, !final);
+  }
+}
+// every fixture that moves together, shifted by (dx, dy, dz)
+const shifted = (dx, dy, dz) => fixtures().filter(f => members().includes(f.id)).map(f => ({ id: f.id, x: f.x + dx, y: f.y + dy, z: f.z + dz }));
 
 async function poll() {
   if (busy) return;
@@ -394,7 +616,11 @@ $("dmxGo").onclick = () => {
 };
 // lights
 $("filter").oninput = renderLights;
-$("lights").onclick = e => { const b = e.target.closest("[data-identify]"); if (b) cmd({ cmd: "identify", id: Number(b.dataset.identify) }); };
+$("lights").onclick = e => {
+  const b = e.target.closest("[data-identify]"); if (b) return cmd({ cmd: "identify", id: Number(b.dataset.identify) });
+  const t = e.target.closest("[data-toggle]");
+  if (t) { const id = Number(t.dataset.toggle); lightsOpen.has(id) ? lightsOpen.delete(id) : lightsOpen.add(id); renderLights(); }
+};
 // orientation: pick the heads, then answer
 $("calibOpen").onclick = () => {
   const heads = (S.lights || []).filter(l => l.moving);
@@ -416,6 +642,88 @@ $("calibCancel").onclick = () => cmd({ cmd: "calib_cancel" });
 $("saveProject").onclick = () => cmd({ cmd: "save", mode: "project" });
 $("saveNew").onclick = () => cmd({ cmd: "save", mode: "new", name: $("newName").value.trim() });
 $("saveNone").onclick = () => cmd({ cmd: "save", mode: "none" });
+// keep the changes
+$("saveBtn").onclick = () => cmd({ cmd: "save_ask" });
+$("saveCopyOpen").onclick = () => { $("copyBox").classList.toggle("on"); if ($("copyBox").classList.contains("on")) $("newName").focus(); };
+// positions of the moving heads
+$("posList").onclick = e => { const b = e.target.closest("[data-pos]"); if (b) cmd({ cmd: "pos_open", id: Number(b.dataset.pos) }); };
+$("posHeads").onclick = e => {
+  const b = e.target.closest("[data-head]"); if (!b) return;
+  if (b.dataset.head === "all") posSel.clear();
+  else { const id = Number(b.dataset.head); posSel.has(id) ? posSel.delete(id) : posSel.add(id); }
+  renderPosSheet();
+};
+$("posStep").onclick = e => { const b = e.target.closest("[data-step]"); if (b) { posStep = Number(b.dataset.step); renderPosSheet(); } };
+function nudge(dir) {
+  const right = dir === "right" ? posStep : dir === "left" ? -posStep : 0;
+  const back = dir === "back" ? posStep : dir === "aud" ? -posStep : 0;
+  const ids = [...posSel];
+  cmd({ cmd: "pos_nudge", ids, right, back }, true);
+  // shown at once, the snapshot follows (same rule as LightSciò)
+  const pos = (S.positions || []).find(p => p.id === S.pos_edit);
+  if (pos) for (const a of pos.aims) if (!ids.length || ids.includes(a.fixture)) { a.pan += a.tilt < 0 ? -right : right; a.tilt -= back; }
+  renderPosSheet();
+}
+let holdTimer = null;
+const stopHold = () => { clearTimeout(holdTimer); holdTimer = null; };
+document.querySelectorAll("[data-nudge]").forEach(b => {
+  b.onpointerdown = e => {
+    e.preventDefault(); stopHold(); nudge(b.dataset.nudge);
+    const again = () => { nudge(b.dataset.nudge); holdTimer = setTimeout(again, 140); };
+    holdTimer = setTimeout(again, 450);
+  };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = stopHold;
+  b.oncontextmenu = e => e.preventDefault();
+});
+$("posRevert").onclick = () => cmd({ cmd: "pos_revert" });
+$("posDone").onclick = () => { stopHold(); cmd({ cmd: "pos_close" }); };
+// fixtures on stage
+$("fxSel").onchange = e => {
+  fxSelId = Number(e.target.value);
+  // a fixture of another group: the group is no longer the one that moves
+  if (grpSelId != null && (lightOf(fxSelId) || {}).group_id !== grpSelId) { grpSelId = null; $("grpSel").value = ""; }
+  renderPlan(); renderFx();
+};
+$("grpSel").onchange = e => {
+  grpSelId = e.target.value === "" ? null : Number(e.target.value);
+  const M = members();
+  if (M.length && !M.includes(fxSelId)) { fxSelId = M[0]; $("fxSel").value = String(fxSelId); }
+  renderPlan(); renderFx();
+};
+const fxNow = () => fixtures().find(f => f.id === fxSelId);
+const delta = (k, d) => [k === "x" ? d : 0, k === "y" ? d : 0, k === "z" ? d : 0];
+document.querySelectorAll("[data-dc]").forEach(b => b.onclick = () => {
+  if (!fxNow() || playing()) return;
+  moveFixtures(shifted(...delta(b.dataset.dc, Number(b.dataset.d))), true);
+});
+// the value of the chosen fixture: the others of the group move by as much
+for (const k of ["x", "y", "z"]) $("fx_" + k).onchange = e => {
+  const f = fxNow(), v = parseFloat(String(e.target.value).replace(",", "."));
+  if (!f || playing() || !isFinite(v)) return;
+  moveFixtures(shifted(...delta(k, v - f[k])), true);
+};
+const svgPoint = e => { const svg = planSvg(), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return { x: p.x, y: -p.y }; };
+$("plan").addEventListener("pointerdown", e => {
+  const g = e.target.closest("[data-fx]"); if (!g) return;
+  const id = Number(g.dataset.fx), f = fixtures().find(x => x.id === id); if (!f) return;
+  fxSelId = id; $("fxSel").value = String(id);
+  // a fixture outside the chosen group moves alone
+  if (grpSelId != null && f.group_id !== grpSelId) { grpSelId = null; $("grpSel").value = ""; }
+  renderPlan(); renderFx();
+  if (playing()) { toast(T("Lo show è in onda: fermalo per modificare posizioni e fari."), true); return; }
+  e.preventDefault();
+  drag = { start: svgPoint(e), from: shifted(0, 0, 0), last: null };
+  planSvg().setPointerCapture(e.pointerId);
+});
+$("plan").addEventListener("pointermove", e => {
+  if (!drag) return;
+  const p = svgPoint(e), dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+  drag.last = drag.from.map(o => ({ ...o, x: o.x + dx, y: o.y + dy }));
+  moveFixtures(drag.last, false);
+});
+const endDrag = () => { if (drag && drag.last) moveFixtures(drag.last, true); drag = null; };
+$("plan").addEventListener("pointerup", endDrag);
+$("plan").addEventListener("pointercancel", endDrag);
 // test without player
 const liveGuard = () => !(S && S.live && S.live.playing && S.live.by_midi) || confirm(T("Lo show è in onda dal MIDI: comandare le luci da qui?"));
 $("testSong").onchange = () => { $("testSong").dataset.user = "1"; $("testScene").dataset.key = ""; render(); };

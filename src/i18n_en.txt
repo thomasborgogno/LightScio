@@ -808,8 +808,14 @@ Posizione creata: dalle un nome e clicca sul palco dove devono puntare le teste.
 Crea o scegli una posizione. ||| Create or pick a position.
 💡 Accendi le teste ||| 💡 Light the heads
 Mentre modifichi, le teste della posizione si accendono in bianco (anche sull'uscita DMX) per vedere dove puntano ||| While editing, the heads of the position light up in white (also on the DMX output) to see where they point
-Altezza del punto ||| Point height
-Clic sul pavimento: le teste puntano a questa altezza sopra il punto cliccato (0 = pavimento, 1,2 ≈ busto di chi suona). Clic sul fondale: puntano lì. ||| Click on the floor: the heads point at this height above the clicked spot (0 = floor, 1.2 ≈ a player's chest). Click on the backdrop: they point there.
+Punto ||| Point
+Dove puntano le teste del ritocco (le selezionate, o tutte): cambialo e le teste lo seguono. Con teste su punti diversi, i punti si spostano tutti insieme. ||| Where the heads being fine-tuned (the selected ones, or all) point: change it and the heads follow. With heads on different points, the points move all together.
+x  ||| x 
+profondità  ||| depth 
+altezza  ||| height 
+Destra (+) o sinistra (−) dal centro del palco, visto dal pubblico ||| Right (+) or left (−) of the centre of the stage, seen from the audience
+Dal bordo del palco (0) verso il fondale ||| From the edge of the stage (0) towards the backdrop
+Da terra (0 = pavimento, 1,2 ≈ busto di chi suona). Anche il clic sul pavimento del palco 2.5D punta a questa altezza; il clic sul fondale punta lì. ||| From the floor (0 = floor, 1.2 ≈ a player's chest). A click on the floor of the 2.5D stage also aims at this height; a click on the backdrop aims there.
 ➕ Aggiungi i selezionati ||| ➕ Add the selected
 ➖ Togli i selezionati ||| ➖ Remove the selected
 Aggiungi un gruppo… ||| Add a group…
@@ -824,7 +830,7 @@ Tilt ||| Tilt
 Punta su ||| Points at
 Clic: seleziona · Ctrl+clic: aggiungi alla selezione ||| Click: select · Ctrl+click: add to the selection
 x {} · prof. {} · h {} m ||| x {0} · depth {1} · h {2} m
-regolata a mano ||| set by hand
+in aria ||| in the air
 Togli dalla posizione ||| Remove from the position
 {} teste puntate su x {} m, profondità {} m, altezza {} m ||| {0} heads aimed at x {1} m, depth {2} m, height {3} m
 — libera — ||| — free —
@@ -907,14 +913,17 @@ Esiste già un file «{}»: scegli un altro nome ||| A file "{0}" already exists
 Impossibile avviare la web app sulla porta {}: {} ||| Cannot start the web app on port {0}: {1}
 Nessuna testa mobile scelta ||| No moving head chosen
 Orientamento delle teste trovato dal telefono ||| Orientation of the heads found from the phone
-Non salvato: l'orientamento vale finché LightSciò resta aperto ||| Not saved: the orientation is valid while LightSciò stays open
-Il progetto non è ancora un file: usa «Salva come nuovo progetto» ||| The project is not a file yet: use "Save as a new project"
+Lo show è partito: modifica della posizione chiusa ||| The show started: position editing closed
+Posizione non trovata ||| Position not found
+Faro non trovato ||| Fixture not found
+Ferma lo show per modificare posizioni e fari ||| Stop the show to change positions and fixtures
+Non salvato: le modifiche valgono finché LightSciò resta aperto ||| Not saved: the changes are valid while LightSciò stays open
+Il progetto non è ancora un file: usa «Salva una copia» ||| The project is not a file yet: use "Save a copy"
 Salvato in «{}» ||| Saved in "{0}"
  · All'accensione si aprirà ancora «{}» |||  · At start-up the computer will still open "{0}"
-{} orientamento ||| {0} orientation
 Controllo da telefono o tablet ||| Control from phone or tablet
 Attiva la web app di controllo in rete locale ||| Turn on the control web app on the local network
-Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, prova senza player. Non modifica lo show. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo). ||| A page for phones and tablets on the same network: status, blackout, master intensity, MIDI and DMX, fixture addresses, moving-head orientation, test without player. It does not edit the show. It comes back on every time this show is opened (save the project to remember it).
+Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, posizioni delle teste e fari sul palco (a show fermo), prova senza player. Non modifica brani e scene. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo). ||| A page for phones and tablets on the same network: status, blackout, master intensity, MIDI and DMX, fixture addresses, moving-head orientation, moving-head positions and fixtures on stage (while the show is stopped), test without player. It does not edit songs and scenes. It comes back on every time this show is opened (save the project to remember it).
 Apri dal browser di un telefono o tablet sulla stessa rete: ||| Open from the browser of a phone or tablet on the same network:
 Copia ||| Copy
 Nessun dispositivo collegato ||| No device connected

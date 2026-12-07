@@ -8,28 +8,7 @@ use crate::model::*;
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
 
 pub fn beam_dir(st: &FxState, hanging: bool) -> [f32; 3] {
-    let t = st.tilt.to_radians();
-    let p = st.pan.to_radians();
-    let z = if hanging { -t.cos() } else { t.cos() };
-    [t.sin() * p.sin(), -t.sin() * p.cos(), z]
-}
-
-/// Pan and tilt that point a fixture at a point on stage (inverse of `beam_dir`).
-/// Of the two equivalent answers, the one with the pan nearer to its rest pan.
-pub fn aim_at(f: &FixtureInstance, target: [f32; 3]) -> (f32, f32) {
-    let v = [target[0] - f.x, target[1] - f.y, target[2] - f.z];
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-4);
-    let up = if f.hanging { -v[2] / len } else { v[2] / len };
-    let tilt = up.clamp(-1.0, 1.0).acos().to_degrees();
-    let pan = v[0].atan2(-v[1]).to_degrees();
-    let wrap = |a: f32| (a + 180.0).rem_euclid(360.0) - 180.0;
-    let alt = (wrap(pan + 180.0), -tilt);
-    let off = |p: f32| wrap(p - f.aim_pan).abs();
-    if off(alt.0) < off(pan) {
-        alt
-    } else {
-        (pan, tilt)
-    }
+    beam_vector(st.pan, st.tilt, hanging)
 }
 
 /// What was clicked on the 2.5D stage.
@@ -518,13 +497,26 @@ pub fn draw_perspective(
     }
 }
 
+/// Where saved positions point, on the top-down plan.
+pub struct PlanMark {
+    /// Point on stage (x, depth, height).
+    pub at: [f32; 3],
+    /// Names of the positions pointing there.
+    pub names: Vec<String>,
+    /// Of the position being edited: brighter, with a line from each of its heads.
+    pub selected: bool,
+    /// Heads pointing there (x, depth).
+    pub from: Vec<[f32; 2]>,
+}
+
 pub enum PlanDrag {
     Move { last: (f32, f32), moved: bool },
     Rect { start: Pos2 },
 }
 
 /// Top-down plan. Fixtures can be selected (Ctrl/Shift = add, drag on empty
-/// space = box selection) and dragged together. Returns true if something moved.
+/// space = box selection) and dragged together. `marks`: where the saved positions point.
+/// Returns true if something moved.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_plan(
     ui: &mut egui::Ui,
@@ -535,6 +527,7 @@ pub fn draw_plan(
     selected: &mut Option<u32>,
     selset: &mut std::collections::BTreeSet<u32>,
     drag: &mut Option<PlanDrag>,
+    marks: &[PlanMark],
 ) -> bool {
     let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
     let rect = resp.rect;
@@ -571,6 +564,23 @@ pub fn draw_plan(
     painter.text(to_s(hw + 0.35, d - 0.5), egui::Align2::LEFT_CENTER, ts("americana\nfondo"), small.clone(), gray);
     painter.text(to_s(0.0, -0.9), egui::Align2::CENTER_CENTER, ts("▼  PUBBLICO  ▼"), small.clone(), gray);
     painter.text(to_s(0.0, d + 0.25), egui::Align2::CENTER_CENTER, ts("fondale"), small.clone(), gray);
+
+    // saved positions: a cross where they point (the one being edited on top, with its heads)
+    for m in marks.iter().filter(|m| !m.selected).chain(marks.iter().filter(|m| m.selected)) {
+        let col = if m.selected { Color32::from_rgb(255, 220, 60) } else { Color32::from_rgb(150, 150, 175) };
+        let p = to_s(m.at[0], m.at[1]);
+        if m.selected {
+            for h in &m.from {
+                painter.add(Shape::dashed_line(&[to_s(h[0], h[1]), p], Stroke::new(1.0_f32, col.gamma_multiply(0.7)), 5.0, 4.0));
+            }
+        }
+        let r = if m.selected { 6.0 } else { 4.5 };
+        let w = if m.selected { 2.0_f32 } else { 1.5_f32 };
+        painter.line_segment([p - vec2(r, r), p + vec2(r, r)], Stroke::new(w, col));
+        painter.line_segment([p - vec2(r, -r), p + vec2(r, -r)], Stroke::new(w, col));
+        let label = if m.at[2] > 0.05 { crate::i18n::t(&format!("{} ↑{:.1}m", m.names.join(", "), m.at[2])) } else { m.names.join(", ") };
+        painter.text(p + vec2(r + 3.0, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(if m.selected { 11.0 } else { 9.5 }), col);
+    }
 
     // hit testing
     let pick = |p: Pos2, project: &Project| -> Option<u32> {
