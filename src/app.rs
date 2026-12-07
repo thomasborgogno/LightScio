@@ -900,20 +900,21 @@ impl App {
 
     pub fn compute_states(&mut self) {
         let t = self.now();
-        let (blackout, identify, shown_song, master) = self
+        let ((blackout, master, front), identify, shown_song) = self
             .shared
             .lock()
-            .map(|s| {
+            .map(|mut s| {
+                let (bo, fr) = s.out_levels();
                 (
-                    s.blackout,
+                    engine::out_mix(s.master, bo, fr),
                     s.identify.clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|x| x.0),
                     s.transport.song,
-                    s.master,
                 )
             })
-            .unwrap_or((false, None, self.song, self.project.settings.master));
+            .unwrap_or(((false, self.project.settings.master, 0.0), None, self.song));
         // blackout and "identify" win over the hand-set channels (as on the DMX output)
         let plain = !blackout && identify.is_none();
+        let lit_front = identify.is_none();
         self.states = engine::render(&engine::RenderInput {
             project: &self.project,
             catalog: &self.catalog,
@@ -923,6 +924,9 @@ impl App {
             identify,
             master,
         });
+        if lit_front {
+            engine::apply_front_states(&self.project, &mut self.states, front);
+        }
         if plain {
             if let Some((aims, light)) = &self.aim_sent {
                 engine::apply_aims(&self.project, &mut self.states, aims, *light);

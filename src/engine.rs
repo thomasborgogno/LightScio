@@ -517,6 +517,39 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
     Frame { states: out, exact }
 }
 
+/// What the output does with the blackout and the front lights at their levels (0..1, while
+/// they fade): (full blackout, master intensity, white of the front lights).
+pub fn out_mix(master: f32, blackout: f32, front: f32) -> (bool, f32, f32) {
+    let open = (1.0 - blackout).clamp(0.0, 1.0);
+    (blackout >= 1.0, master * open, front.clamp(0.0, 1.0) * master.clamp(0.0, 1.0) * open)
+}
+
+/// The front lights (group "Wash frontale") in white over the show, `level` 0..1.
+pub fn apply_front_states(p: &Project, states: &mut [FxState], level: f32) {
+    if level <= 0.0 {
+        return;
+    }
+    for (s, f) in states.iter_mut().zip(&p.fixtures) {
+        if p.group_kind(f.group) == GroupKind::FrontWash {
+            overlay(s, [1.0, 1.0, 1.0], level);
+        }
+    }
+}
+
+/// `apply_front_states` on the output: the light channels the scene sets by hand on the
+/// front lights give way to the white.
+pub fn apply_front(p: &Project, catalog: &[FixtureDef], frame: &mut Frame, level: f32) {
+    if level <= 0.0 {
+        return;
+    }
+    apply_front_states(p, &mut frame.states, level);
+    frame.exact.values.retain(|(id, ch), _| {
+        let Some(f) = p.fixtures.iter().find(|f| f.id == *id) else { return true };
+        let light = p.def(catalog, &f.def_id).and_then(|d| d.channels.get(*ch)).is_some_and(|c| is_light(c.kind));
+        !(light && p.group_kind(f.group) == GroupKind::FrontWash)
+    });
+}
+
 /// DMX universe of a frame: the states, then the scene's hand-set channels.
 pub fn frame_universe(p: &Project, catalog: &[FixtureDef], frame: &Frame) -> [u8; 512] {
     let mut u = universe(p, catalog, &frame.states);
@@ -1282,5 +1315,74 @@ mod tests {
         let at = |t| render(&RenderInput { project: &p, catalog: &cat, song: Some(&s), t, blackout: false, identify: None, master: 1.0 });
         assert!(at(20.0)[0].dim > 0.7, "still on after 19 s");
         assert!(at(27.0)[0].dim < 0.3, "and over after its end");
+    }
+
+    #[test]
+    fn the_front_lights_go_white_over_the_show_and_fade() {
+        let (mut p, cat) = rig();
+        p.fixtures[0].group = GroupKind::FrontWash.idx() as u32;
+        p.fixtures[1].group = GroupKind::BackWash.idx() as u32;
+        let dark = |front: f32, master: f32, bo: f32| {
+            let (blackout, master, front) = out_mix(master, bo, front);
+            let mut f = render_frame(&RenderInput { project: &p, catalog: &cat, song: None, t: 0.0, blackout, identify: None, master });
+            apply_front(&p, &cat, &mut f, front);
+            f.states
+        };
+        // only the front lights, in white, also with no song
+        let st = dark(1.0, 1.0, 0.0);
+        assert_eq!((st[0].dim, st[0].rgb), (1.0, [1.0, 1.0, 1.0]));
+        assert_eq!(st[1].dim, 0.0, "the back wash stays as the show wants it");
+        // half way through their fade, at half the master, half way through a blackout
+        assert!((dark(0.5, 1.0, 0.0)[0].dim - 0.5).abs() < 1e-4);
+        assert!((dark(1.0, 0.5, 0.0)[0].dim - 0.5).abs() < 1e-4);
+        assert!((dark(1.0, 1.0, 0.5)[0].dim - 0.5).abs() < 1e-4);
+        assert_eq!(dark(1.0, 1.0, 1.0)[0].dim, 0.0, "the blackout wins");
+        assert_eq!(out_mix(0.8, 0.25, 0.0), (false, 0.6, 0.0));
+        assert!(out_mix(0.8, 1.0, 0.0).0);
+    }
+
+    #[test]
+    fn blackout_and_front_lights_take_half_a_second() {
+        let shared = crate::live::Shared::new(Project::default());
+        let mut s = crate::live::lock(&shared);
+        let back = |secs: f32| std::time::Instant::now() - std::time::Duration::from_secs_f32(secs);
+        s.blackout = true;
+        s.front = true;
+        s.fade.2 = back(0.25);
+        let (bo, fr) = s.out_levels();
+        assert!((bo - 0.5).abs() < 0.05 && (fr - 0.5).abs() < 0.05, "{bo} {fr}");
+        s.fade.2 = back(0.3);
+        assert_eq!(s.out_levels(), (1.0, 1.0));
+        s.blackout = false;
+        s.fade.2 = back(1.0);
+        assert_eq!(s.out_levels(), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_song_that_starts_ends_the_blackout() {
+        let mut p = Project::default();
+        p.songs = vec![Song::new("A", 1), Song::new("B", 2)];
+        let shared = crate::live::Shared::new(p);
+        let mut s = crate::live::lock(&shared);
+        let now = std::time::Instant::now();
+        // the song starts
+        s.blackout = true;
+        s.transport.play_from(0.0, now, true);
+        s.out_levels();
+        assert!(!s.blackout);
+        // blackout while it plays: it stays
+        s.blackout = true;
+        s.out_levels();
+        assert!(s.blackout);
+        // paused and going on in the middle: still a blackout
+        s.transport.pause();
+        s.out_levels();
+        s.transport.play_from(30.0, now, true);
+        s.out_levels();
+        assert!(s.blackout, "the same song goes on");
+        // another song
+        s.transport.song = 1;
+        s.out_levels();
+        assert!(!s.blackout, "a new song");
     }
 }

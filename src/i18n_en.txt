@@ -509,6 +509,7 @@ Nota {}: nessun brano selezionato ||| Note {0}: no song selected
 Nota {} → «{}» dall'inizio ||| Note {0} → “{1}” from the start
 Nota {} → stop ||| Note {0} → stop
 Nota {} → blackout {} ||| Note {0} → blackout {1}
+Inizia un brano → blackout OFF ||| A song starts → blackout OFF
 Nota {} → scena «{}» ({}s) ||| Note {0} → scene “{1}” ({2}s)
 Nota {}: il brano non ha una scena {} ||| Note {0}: the song has no scene {1}
 Nota {}: non usata ||| Note {0}: not used
@@ -927,6 +928,9 @@ Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità 
 Apri dal browser di un telefono o tablet sulla stessa rete: ||| Open from the browser of a phone or tablet on the same network:
 Copia ||| Copy
 Codice admin ||| Admin code
+💡 Frontali ||| 💡 Front lights
+I fari del gruppo «Wash frontale» in bianco sopra lo show, per fare luce su chi parla tra un brano e l'altro (accenderli toglie il blackout) ||| The lights of the "Front wash" group in white over the show, to light whoever talks between songs (turning them on ends the blackout)
+Nel progetto non ci sono fari nel gruppo «Wash frontale» ||| The project has no lights in the "Front wash" group
 Senza questo codice un telefono vede solo il Live (stato, blackout, intensità). Col codice, sul telefono si attiva la modalità admin: collegamenti, fari, palco e prova senza player. Solo cifre; vuoto = nessun codice. Si salva col progetto. ||| Without this code a phone sees only the Live (status, blackout, intensity). With the code, the admin mode turns on on the phone: connections, lights, stage and test without player. Digits only; empty = no code. It is saved with the project.
 Nessun dispositivo collegato ||| No device connected
 1 dispositivo collegato ||| 1 device connected

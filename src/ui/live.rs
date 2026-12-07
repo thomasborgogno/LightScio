@@ -174,6 +174,21 @@ impl App {
                         s.blackout = bo;
                     }
                 }
+                let has_front = self.project.fixtures.iter().any(|f| self.project.group_kind(f.group) == GroupKind::FrontWash);
+                let mut fr = self.shared.lock().map(|s| s.front).unwrap_or(false);
+                let resp = ui
+                    .add_enabled(has_front || fr, egui::Button::new(RichText::new(ts("💡 Frontali")).strong()).selected(fr))
+                    .on_hover_text(ts("I fari del gruppo «Wash frontale» in bianco sopra lo show, per fare luce su chi parla tra un brano e l'altro (accenderli toglie il blackout)"))
+                    .on_disabled_hover_text(ts("Nel progetto non ci sono fari nel gruppo «Wash frontale»"));
+                if resp.clicked() {
+                    fr = !fr;
+                    if let Ok(mut s) = self.shared.lock() {
+                        s.front = fr;
+                        if fr {
+                            s.blackout = false;
+                        }
+                    }
+                }
                 if ui.toggle_value(&mut self.test_all, ts("Test: tutti i canali al 100%")).changed() {
                     if let Ok(mut s) = self.shared.lock() {
                         s.test_channels = if self.test_all { Some((0..512).map(|c| (c, 255u8)).collect()) } else { None };

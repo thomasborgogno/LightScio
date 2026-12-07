@@ -77,10 +77,21 @@ pub struct DmxConfig {
     pub fps: u32,
 }
 
+/// Seconds the blackout and the front lights take to come and go.
+pub const OUT_FADE: f32 = 0.5;
+
 pub struct Shared {
     pub project: Arc<Project>,
     pub transport: Transport,
     pub blackout: bool,
+    /// The front lights (group "Wash frontale") in white over the show: to light the singer
+    /// while talking between the songs.
+    pub front: bool,
+    /// How far the blackout and the front lights are (0..1 each), and when that was: they
+    /// follow `blackout` and `front` in `OUT_FADE` seconds.
+    pub fade: (f32, f32, Instant),
+    /// Playing, and which song, at the last look (see `out_levels`).
+    pub play_seen: (bool, usize),
     pub identify: Option<(Vec<u32>, Instant)>,
     pub universe: [u8; 512],
     pub dmx: DmxConfig,
@@ -112,6 +123,9 @@ impl Shared {
             project: Arc::new(project),
             transport: Transport::default(),
             blackout: false,
+            front: false,
+            fade: (0.0, 0.0, Instant::now()),
+            play_seen: (false, 0),
             identify: None,
             universe: [0; 512],
             dmx: DmxConfig { port: None, protocol, fps },
@@ -127,6 +141,26 @@ impl Shared {
             master,
         }))
     }
+    /// Blackout and front lights now (0..1 each), moving towards what is asked.
+    /// A song that starts playing ends the blackout (by MIDI, from the computer, from the
+    /// test of the web app); the same song going on after a pause leaves it.
+    pub fn out_levels(&mut self) -> (f32, f32) {
+        let seen = (self.transport.playing, self.transport.song);
+        if seen.0 && (!self.play_seen.0 || seen.1 != self.play_seen.1) {
+            let resumed = seen.1 == self.play_seen.1 && self.transport.pos() > 1.0;
+            if !resumed && self.blackout {
+                self.blackout = false;
+                self.log("Inizia un brano → blackout OFF".into());
+            }
+        }
+        self.play_seen = seen;
+        let now = Instant::now();
+        let step = now.saturating_duration_since(self.fade.2).as_secs_f32() / OUT_FADE;
+        let go = |v: f32, on: bool| if on { (v + step).min(1.0) } else { (v - step).max(0.0) };
+        self.fade = (go(self.fade.0, self.blackout), go(self.fade.1, self.front), now);
+        (self.fade.0, self.fade.1)
+    }
+
     pub fn log(&mut self, s: String) {
         let ts = chrono_like();
         self.midi_log.push_front(format!("{ts}  {s}"));

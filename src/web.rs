@@ -212,6 +212,8 @@ pub fn state(shared: &SharedHandle, web: &WebHandle) -> Value {
         "by_midi": tr.by_midi,
         "midi_age": s.last_midi.map(|t| t.elapsed().as_secs_f32()),
         "blackout": s.blackout,
+        "front": s.front,
+        "front_count": s.project.fixtures.iter().filter(|f| s.project.group_kind(f.group) == crate::model::GroupKind::FrontWash).count(),
         "master": s.master,
         "dmx_on": s.dmx.port.is_some(),
         "dmx_ok": s.dmx_status.starts_with("Collegato"),
@@ -294,6 +296,15 @@ fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), Stri
             }
         }
         "blackout" => lock(shared).blackout = v.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
+        // front lights on to talk between the songs: the blackout ends (both fade)
+        "front" => {
+            let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(false);
+            let mut s = lock(shared);
+            s.front = on;
+            if on {
+                s.blackout = false;
+            }
+        }
         "master" => {
             let m = v.get("value").and_then(|x| x.as_f64()).ok_or("value missing")?.clamp(0.0, 1.0) as f32;
             let mut s = lock(shared);
@@ -375,6 +386,11 @@ mod tests {
         // live commands act on the output at once
         assert!(post(port, r#"{"cmd":"blackout","on":true}"#).contains("200 OK"));
         assert!(lock(&shared).blackout);
+        post(port, r#"{"cmd":"front","on":true}"#);
+        assert!(lock(&shared).front && !lock(&shared).blackout, "the front lights end the blackout");
+        post(port, r#"{"cmd":"front","on":false}"#);
+        assert!(!lock(&shared).front);
+        post(port, r#"{"cmd":"blackout","on":true}"#);
         post(port, r#"{"cmd":"master","value":0.5}"#);
         assert_eq!(lock(&shared).master, 0.5);
         assert_eq!(lock(&shared).pending_master, Some(0.5));

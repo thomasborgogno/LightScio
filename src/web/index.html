@@ -22,6 +22,11 @@ header .name small { display: block; font-weight: 400; color: var(--dim); font-s
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; background: var(--panel2); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
 .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+#boWarn { display: none; position: sticky; top: calc(65px + env(safe-area-inset-top));  z-index: 4; background: var(--bad); color: #fff; padding: 12px 16px; align-items: center; gap: 12px; font-weight: 800; animation: boPulse 1s ease-in-out infinite alternate; }
+#boWarn.on { display: flex; }
+#boWarn span { flex: 1; font-size: 17px; line-height: 1.25; }
+#boWarn button { background: #fff; color: var(--bad); border-color: #fff; flex: none; }
+@keyframes boPulse { from { background: #c81e1e; } to { background: #ff4a4a; } }
 #lost { display: none; background: var(--bad); color: #fff; text-align: center; padding: 8px 16px; font-weight: 600; }
 main { padding: 14px 16px; display: grid; gap: var(--gap); max-width: 1100px; margin: 0 auto; }
 section.tab { display: none; gap: var(--gap); }
@@ -46,6 +51,8 @@ label.field { display: grid; gap: 4px; font-size: 13px; color: var(--dim); }
 .time { font: 700 26px ui-monospace, "Cascadia Mono", Menlo, monospace; color: #ffd25a; }
 #blackout { min-height: 76px; font-size: 22px; font-weight: 900; letter-spacing: .08em; border-radius: var(--r); background: var(--panel2); }
 #blackout.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+#frontOn, #frontOff { min-height: 60px; font-size: 17px; }
+#frontOn.on { background: #fff; color: #111; border-color: #fff; }
 input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
 .big-val { font: 700 20px ui-monospace, Menlo, monospace; min-width: 64px; text-align: right; }
 .light { display: grid; grid-template-columns: 56px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -130,6 +137,7 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
   <span class="chip"><span class="dot" id="midiDot"></span>MIDI</span>
   <span class="chip"><span class="dot" id="dmxDot"></span>DMX</span>
 </header>
+<div id="boWarn"><span data-t>⚠ BLACKOUT ATTIVO mentre lo show suona: le luci sono spente</span><button id="boOff" data-t>Togli blackout</button></div>
 <div id="lost">⚠ <span data-t>Collegamento con LightSciò perso: riprovo…</span></div>
 
 <main>
@@ -140,6 +148,14 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
       <div class="song" id="song">—</div>
       <div class="row"><div class="grow muted" id="scene"></div><div class="time" id="time">0:00</div></div>
       <div class="muted" id="midiInfo"></div>
+    </div>
+    <div class="card wide" id="frontCard">
+      <h2 data-t>Luce frontale</h2>
+      <div class="row">
+        <button class="grow" id="frontOn" data-t>💡 Accendi frontali</button>
+        <button class="grow" id="frontOff" data-t>Spegni frontali</button>
+      </div>
+      <div class="muted" id="frontNone" data-t>Nel progetto non ci sono fari nel gruppo «Wash frontale».</div>
     </div>
     <button id="blackout" class="wide">BLACKOUT</button>
     <div class="card wide">
@@ -323,6 +339,9 @@ const EN = {
   "Comanda le luci come farebbe il player delle basi. Non usarlo durante lo show.": "Drives the lights like the backing-track player would. Do not use it during the show.",
   "Brano": "Song", "Scena": "Scene", "▶ Parti dalla scena": "▶ Start from the scene", "⏮ Dall'inizio": "⏮ From the start",
   "Seleziona il brano": "Select the song", "⏹ Stop": "⏹ Stop", "Live": "Live", "Collegamenti": "Connections", "Fari": "Lights",
+  "Luce frontale": "Front light",
+  "⚠ BLACKOUT ATTIVO mentre lo show suona: le luci sono spente": "⚠ BLACKOUT ON while the show plays: the lights are off", "Togli blackout": "Blackout off", "💡 Accendi frontali": "💡 Front lights on", "Spegni frontali": "Front lights off",
+  "Nel progetto non ci sono fari nel gruppo «Wash frontale».": "The project has no lights in the \"Front wash\" group.",
   "Modalità admin": "Admin mode", "🧪 Prova senza player": "🧪 Test without player", "Chiudi": "Close", "Attiva": "Turn on",
   "Scrivi il codice per vedere collegamenti, fari, palco e la prova senza player su questo dispositivo.": "Type the code to see connections, lights, stage and the test without player on this device.",
   "Codice errato": "Wrong code", "Modalità admin attiva su questo dispositivo": "Admin mode on, on this device",
@@ -421,6 +440,12 @@ function render() {
   $("midiInfo").textContent = L.by_midi ? T("Comandato dal MIDI esterno")
     : (L.midi_age != null ? T("Ultimo messaggio MIDI {} s fa", Math.round(L.midi_age)) : T("In attesa di MIDI dal player delle basi"));
   $("blackout").classList.toggle("on", !!L.blackout);
+  $("boWarn").classList.toggle("on", !!(L.blackout && L.playing));
+  const hasFront = (L.front_count || 0) > 0;
+  $("frontOn").classList.toggle("on", !!L.front);
+  $("frontOn").disabled = !hasFront;
+  $("frontOff").disabled = !hasFront && !L.front;
+  $("frontNone").style.display = hasFront ? "none" : "";
   if (!dragging && L.master != null) { $("master").value = Math.round(L.master * 100); $("masterVal").textContent = Math.round(L.master * 100) + "%"; }
   // MIDI
   $("midiStatus").textContent = M.connected ? T("In ascolto su {}", M.port) : (M.error || T("Non in ascolto"));
@@ -669,6 +694,9 @@ $("codeInput").onkeydown = e => { if (e.key === "Enter") tryCode(); };
 $("codeCancel").onclick = () => $("codeSheet").classList.remove("on");
 // live
 $("blackout").onclick = () => cmd({ cmd: "blackout", on: !(S && S.live && S.live.blackout) });
+$("boOff").onclick = () => cmd({ cmd: "blackout", on: false });
+$("frontOn").onclick = () => cmd({ cmd: "front", on: true });
+$("frontOff").onclick = () => cmd({ cmd: "front", on: false });
 let masterTimer;
 $("master").oninput = e => {
   dragging = true; $("masterVal").textContent = e.target.value + "%";

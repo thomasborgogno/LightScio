@@ -84,8 +84,9 @@ pub fn spawn(shared: SharedHandle) {
             let mut retry_at = Instant::now();
             loop {
                 let frame_start = Instant::now();
-                let (project, t, song_idx, blackout, identify, want, proto, fps, test, manual, aims, master) = {
+                let (project, t, song_idx, (blackout, master, front), identify, want, proto, fps, test, manual, aims) = {
                     let mut s = crate::live::lock(&shared);
+                    let (bo, fr) = s.out_levels();
                     let ident = match &s.identify {
                         Some((ids, at)) if at.elapsed() < Duration::from_secs(3) => Some(ids.clone()),
                         Some(_) => {
@@ -98,7 +99,7 @@ pub fn spawn(shared: SharedHandle) {
                         s.project.clone(),
                         s.transport.pos(),
                         s.transport.song,
-                        s.blackout,
+                        engine::out_mix(s.master, bo, fr),
                         ident,
                         s.dmx.port.clone(),
                         s.dmx.protocol,
@@ -106,12 +107,12 @@ pub fn spawn(shared: SharedHandle) {
                         s.test_channels.clone(),
                         s.manual.clone(),
                         s.aim_preview.clone(),
-                        s.master,
                     )
                 };
                 let song = project.songs.get(song_idx);
                 // blackout and "identify" win over the hand-set channels
                 let plain = !blackout && identify.is_none();
+                let lit_front = identify.is_none();
                 let mut frame = engine::render_frame(&engine::RenderInput {
                     project: &project,
                     catalog: &catalog,
@@ -121,6 +122,9 @@ pub fn spawn(shared: SharedHandle) {
                     identify,
                     master,
                 });
+                if lit_front {
+                    engine::apply_front(&project, &catalog, &mut frame, front);
+                }
                 if let (true, Some((aims, light))) = (plain, &aims) {
                     engine::apply_aims_frame(&project, &catalog, &mut frame, aims, *light);
                 }
