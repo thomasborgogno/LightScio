@@ -60,7 +60,7 @@ input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
 .light b { display: block; overflow-wrap: anywhere; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--dim); }
-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-template-columns: repeat(5, 1fr); background: #101018; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-template-columns: repeat(4, 1fr); background: #101018; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 nav button { border: 0; border-radius: 0; background: none; min-height: 62px; display: grid; place-items: center; gap: 2px; padding: 6px 2px; color: var(--dim); font-size: 12px; font-weight: 600; }
 nav button span { font-size: 21px; line-height: 1; }
 nav button.on { color: var(--accent); }
@@ -95,26 +95,38 @@ nav button.on { color: var(--accent); }
 .copybox { display: none; gap: 8px; }
 .copybox.on { display: grid; }
 button.link { background: none; border-color: transparent; color: var(--dim); font-weight: 500; }
+/* without the admin mode: only the live, no navigation */
+body:not(.admin) { padding-bottom: env(safe-area-inset-bottom); }
+body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
+#menuBtn { font-size: 20px; flex: none; }
+.drawer { align-items: stretch; justify-content: start; padding: 0; }
+.drawer .sheet { max-width: 320px; max-height: none; height: 100%; border-radius: 0 18px 18px 0; align-content: start; padding-top: calc(18px + env(safe-area-inset-top)); }
+.switch { display: flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 600; }
+.switch input { width: 46px; height: 26px; accent-color: var(--accent); }
+.menuitem { text-align: left; }
+#codeInput { font: 700 24px ui-monospace, Menlo, monospace; letter-spacing: .3em; text-align: center; width: 100%; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; min-height: 52px; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 20; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; max-width: 92vw; display: none; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 #toast.err { border-color: var(--bad); color: #ffc4c4; }
 
 /* tablet: navigation on the side, cards in two columns */
 @media (min-width: 760px) {
-  body { padding-bottom: 0; padding-left: 96px; }
+  body { padding-bottom: 0; }
+  body.admin { padding-left: 96px; }
   nav { top: 0; right: auto; width: 96px; grid-template-columns: none; grid-auto-rows: 84px; align-content: start; border-top: 0; border-right: 1px solid var(--line); padding-top: 70px; }
   main { padding: 20px 24px; }
   section.tab.on { grid-template-columns: 1fr 1fr; align-items: start; }
   .wide { grid-column: 1 / -1; }
   .song { font-size: 30px; }
   #toast { bottom: 24px; }
-  .overlay { align-items: center; }
+  .overlay:not(.drawer) { align-items: center; }
 }
 </style>
 </head>
 <body>
 <header>
+  <button class="icon" id="menuBtn" aria-label="Menu">☰</button>
   <div class="name"><span id="project">LightSciò</span><small id="file"></small></div>
-  <button id="saveBtn" data-t>💾 Salva</button>
+  <button id="saveBtn" class="admin-only" data-t>💾 Salva</button>
   <span class="chip"><span class="dot" id="midiDot"></span>MIDI</span>
   <span class="chip"><span class="dot" id="dmxDot"></span>DMX</span>
 </header>
@@ -196,8 +208,8 @@ button.link { background: none; border-color: transparent; color: var(--dim); fo
     </div>
   </section>
 
-  <!-- MORE -->
-  <section class="tab" id="tab-more">
+  <!-- TEST WITHOUT PLAYER (admin, from the menu) -->
+  <section class="tab" id="tab-test">
     <div class="card wide">
       <h2 data-t>Prova senza player</h2>
       <div class="warnbox" data-t>Comanda le luci come farebbe il player delle basi. Non usarlo durante lo show.</div>
@@ -220,8 +232,24 @@ button.link { background: none; border-color: transparent; color: var(--dim); fo
   <button data-tab="conn"><span>⇄</span><b data-t>Collegamenti</b></button>
   <button data-tab="lights"><span>💡</span><b data-t>Fari</b></button>
   <button data-tab="stage"><span>🎯</span><b data-t>Palco</b></button>
-  <button data-tab="more"><span>⋯</span><b data-t>Altro</b></button>
 </nav>
+
+<!-- menu -->
+<div class="overlay drawer" id="menuSheet"><div class="sheet">
+  <h3>LightSciò</h3>
+  <label class="switch"><input type="checkbox" id="adminFlag"><span data-t>Modalità admin</span></label>
+  <div class="muted" id="adminText"></div>
+  <button class="menuitem admin-only" id="menuTest" data-t>🧪 Prova senza player</button>
+  <button class="menuitem" id="menuClose" data-t>Chiudi</button>
+</div></div>
+
+<!-- code of the admin mode -->
+<div class="overlay" id="codeSheet"><div class="sheet">
+  <h3 data-t>Modalità admin</h3>
+  <div class="muted" data-t>Scrivi il codice per vedere collegamenti, fari, palco e la prova senza player su questo dispositivo.</div>
+  <input id="codeInput" type="password" inputmode="numeric" autocomplete="off" maxlength="32">
+  <div class="row"><button class="grow" id="codeCancel" data-t>Annulla</button><button class="grow primary" id="codeGo" data-t>Attiva</button></div>
+</div></div>
 
 <!-- choose the heads to orient -->
 <div class="overlay" id="pickSheet"><div class="sheet">
@@ -294,7 +322,12 @@ const EN = {
   "🧭 Trova orientamento…": "🧭 Find orientation…", "Prova senza player": "Test without player",
   "Comanda le luci come farebbe il player delle basi. Non usarlo durante lo show.": "Drives the lights like the backing-track player would. Do not use it during the show.",
   "Brano": "Song", "Scena": "Scene", "▶ Parti dalla scena": "▶ Start from the scene", "⏮ Dall'inizio": "⏮ From the start",
-  "Seleziona il brano": "Select the song", "⏹ Stop": "⏹ Stop", "Live": "Live", "Collegamenti": "Connections", "Fari": "Lights", "Altro": "More",
+  "Seleziona il brano": "Select the song", "⏹ Stop": "⏹ Stop", "Live": "Live", "Collegamenti": "Connections", "Fari": "Lights",
+  "Modalità admin": "Admin mode", "🧪 Prova senza player": "🧪 Test without player", "Chiudi": "Close", "Attiva": "Turn on",
+  "Scrivi il codice per vedere collegamenti, fari, palco e la prova senza player su questo dispositivo.": "Type the code to see connections, lights, stage and the test without player on this device.",
+  "Codice errato": "Wrong code", "Modalità admin attiva su questo dispositivo": "Admin mode on, on this device",
+  "Questo dispositivo vede solo il Live.": "This device sees only the Live.",
+  "Su questo dispositivo: collegamenti, fari, palco e prova senza player. Togli la spunta per tornare al solo Live.": "On this device: connections, lights, stage and test without player. Untick to go back to the Live only.",
   "Quali teste?": "Which heads?", "Scegli teste montate allo stesso modo: si accendono e si muovono anche sul palco.": "Pick heads mounted the same way: they light up and move on stage too.",
   "Annulla": "Cancel", "Avvia": "Start", "▼ PUBBLICO (tu) ▼": "▼ AUDIENCE (you) ▼",
   "▲ FONDALE ▲": "▲ BACK ▲", "modo {}": "mode {}", "verso il fondale": "towards the back", "verso sinistra": "to the left", "verso destra": "to the right", "verso il pubblico": "towards the audience",
@@ -369,7 +402,7 @@ function fill(sel, opts, value) {
 
 function render() {
   if (!S) return;
-  if (S.lang && S.lang !== lang) { lang = S.lang; document.documentElement.lang = lang; translateStatic(); }
+  if (S.lang && S.lang !== lang) { lang = S.lang; document.documentElement.lang = lang; translateStatic(); adminLabel(); }
   const L = S.live || {}, M = S.midi || {}, D = S.dmx || {};
   $("project").textContent = S.project || "LightSciò";
   $("file").textContent = (S.file || "") + (S.unsaved ? " · " + T("modifiche non salvate") : "");
@@ -412,7 +445,7 @@ function render() {
   fill($("testScene"), ((songs[si] || {}).scenes || []).map((n, i) => [i, `${i} · ${n}`]), null);
   // orientation
   const C = S.calib;
-  $("calibSheet").classList.toggle("on", !!C);
+  $("calibSheet").classList.toggle("on", !!C && admin);
   if (C) {
     $("calibTitle").textContent = C.step === 1 ? T("Orientamento 1/2") : T("Orientamento 2/2");
     $("calibText").textContent = (C.step === 1 ? T("Le teste sono al centro del pan, inclinate e accese. Dove puntano, viste dal pubblico?")
@@ -422,7 +455,7 @@ function render() {
   renderStage();
   // keep the changes: save (the usual), or a copy
   const SP = S.save_pending;
-  $("saveSheet").classList.toggle("on", !!SP && !C && S.pos_edit == null);
+  $("saveSheet").classList.toggle("on", !!SP && !C && S.pos_edit == null && admin);
   $("saveBtn").classList.toggle("on", !!S.unsaved && !SP);
   if (SP) {
     $("saveTitle").textContent = SP === "calib" ? T("Orientamento trovato") : T("Salvare le modifiche?");
@@ -496,7 +529,7 @@ function renderStage() {
 
 function renderPosSheet() {
   const pos = (S.positions || []).find(p => p.id === S.pos_edit);
-  $("posSheet").classList.toggle("on", !!pos && !S.calib);
+  $("posSheet").classList.toggle("on", !!pos && !S.calib && admin);
   if (!pos) { posFor = null; return; }
   if (posFor !== pos.id) { posFor = pos.id; posSel = new Set(); }
   $("posTitle").textContent = pos.name;
@@ -586,14 +619,54 @@ async function poll() {
   busy = false;
 }
 
-// navigation (the tab is also in the address: #conn, #lights, #more can be bookmarked)
+// admin mode: remembered by this device until it is turned off (the code is checked by LightSciò)
+let admin = localStorage.getItem("lightscio.admin") === "1";
+const adminLabel = () => $("adminText").textContent = admin ? T("Su questo dispositivo: collegamenti, fari, palco e prova senza player. Togli la spunta per tornare al solo Live.") : T("Questo dispositivo vede solo il Live.");
+function setAdmin(on) {
+  admin = on;
+  try { localStorage.setItem("lightscio.admin", on ? "1" : "0"); } catch (e) { }
+  document.body.classList.toggle("admin", on);
+  $("adminFlag").checked = on;
+  adminLabel();
+  if (!on) { stopHold(); openTab("live"); history.replaceState(null, "", "#live"); }
+  render();
+}
+// navigation (the page is also in the address: #conn, #lights, #stage, #test can be bookmarked)
 function openTab(name) {
-  if (!$("tab-" + name)) name = "live";
+  if (!$("tab-" + name) || !admin) name = "live";
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x.dataset.tab === name));
   document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + name));
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { history.replaceState(null, "", "#" + b.dataset.tab); openTab(b.dataset.tab); window.scrollTo(0, 0); });
-openTab(location.hash.slice(1));
+// the menu
+const openMenu = on => $("menuSheet").classList.toggle("on", on);
+$("menuBtn").onclick = () => openMenu(true);
+$("menuClose").onclick = () => openMenu(false);
+$("menuSheet").onclick = e => { if (e.target === $("menuSheet")) openMenu(false); };
+$("menuTest").onclick = () => { openMenu(false); history.replaceState(null, "", "#test"); openTab("test"); window.scrollTo(0, 0); };
+$("adminFlag").onchange = e => {
+  if (!e.target.checked) return setAdmin(false);
+  // turning it on asks for the code
+  e.target.checked = false;
+  $("codeInput").value = "";
+  $("codeSheet").classList.add("on");
+  setTimeout(() => $("codeInput").focus(), 50);
+};
+async function tryCode() {
+  const code = $("codeInput").value.trim();
+  if (!code) return;
+  try {
+    const r = await fetch("/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd: "admin", code }) });
+    if (!r.ok) { toast(T("Codice errato"), true); $("codeInput").value = ""; $("codeInput").focus(); return; }
+  } catch (e) { return toast(String(e), true); }
+  $("codeSheet").classList.remove("on");
+  openMenu(false);
+  setAdmin(true);
+  toast(T("Modalità admin attiva su questo dispositivo"));
+}
+$("codeGo").onclick = tryCode;
+$("codeInput").onkeydown = e => { if (e.key === "Enter") tryCode(); };
+$("codeCancel").onclick = () => $("codeSheet").classList.remove("on");
 // live
 $("blackout").onclick = () => cmd({ cmd: "blackout", on: !(S && S.live && S.live.blackout) });
 let masterTimer;
@@ -734,6 +807,8 @@ $("testSel").onclick = () => liveGuard() && cmd({ cmd: "test_song", song: song()
 $("testStop").onclick = () => cmd({ cmd: "test_stop" });
 
 translateStatic();
+setAdmin(admin);
+openTab(location.hash.slice(1));
 poll();
 setInterval(poll, 600);
 </script>

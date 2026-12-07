@@ -371,6 +371,16 @@ impl App {
                 self.web_error = None;
             }
         });
+        ui.horizontal(|ui| {
+            ui.label(ts("Codice admin"));
+            let code = &mut self.project.settings.web_code;
+            ui.add(egui::TextEdit::singleline(code).desired_width(90.0).font(egui::TextStyle::Monospace)).on_hover_text(ts(
+                "Senza questo codice un telefono vede solo il Live (stato, blackout, intensità). Col codice, sul telefono si attiva la modalità admin: collegamenti, fari, palco e prova senza player. Solo cifre; vuoto = nessun codice. Si salva col progetto.",
+            ));
+            // digits only: the phone shows the numeric keyboard
+            code.retain(|c| c.is_ascii_digit());
+            code.truncate(12);
+        });
         if let Some((e, _)) = &self.web_error {
             ui.label(RichText::new(e).color(Color32::from_rgb(255, 140, 80)));
             return;

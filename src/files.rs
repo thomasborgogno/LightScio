@@ -23,6 +23,10 @@ impl App {
     /// The current project state is the saved one (no unsaved changes).
     pub fn mark_saved(&mut self) {
         self.saved_hash = self.project_hash();
+        // an older file just got its admin code: still to be saved
+        if std::mem::take(&mut self.project.new_web_code) {
+            self.saved_hash = !self.saved_hash;
+        }
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -293,6 +297,7 @@ pub fn load_project(p: &std::path::Path) -> Result<Project, String> {
         .map_err(|e| crate::i18n::t(&format!("Impossibile aprire {}: {e}", p.display())))?;
     let mut pr: Project = serde_json::from_str(&text)
         .map_err(|e| crate::i18n::t(&format!("File non valido: {e}")))?;
+    pr.new_web_code = !text.contains("\"web_code\"");
     pr.fix();
     Ok(pr)
 }
@@ -323,3 +328,31 @@ pub fn demo_project() -> (Project, Option<Arc<analysis::AudioBuf>>, Vec<Vec<f32>
     (p, audio, peaks)
 }
 
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+
+    #[test]
+    fn the_admin_code_is_kept_with_the_project() {
+        let dir = std::env::temp_dir().join(format!("lightscio-code-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a saved project keeps its code
+        let mut p = Project::default();
+        p.settings.web_code = "123456".into();
+        let saved = dir.join("nuovo.luci");
+        std::fs::write(&saved, serde_json::to_string(&p).unwrap()).unwrap();
+        let back = load_project(&saved).unwrap();
+        assert_eq!(back.settings.web_code, "123456");
+        assert!(!back.new_web_code);
+        // a file of an older version gets a new code of six digits, to be saved
+        let mut v = serde_json::to_value(&p).unwrap();
+        v["settings"].as_object_mut().unwrap().remove("web_code");
+        let old = dir.join("vecchio.luci");
+        std::fs::write(&old, v.to_string()).unwrap();
+        let back = load_project(&old).unwrap();
+        assert!(back.new_web_code);
+        assert!(back.settings.web_code.len() == 6 && back.settings.web_code.chars().all(|c| c.is_ascii_digit()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

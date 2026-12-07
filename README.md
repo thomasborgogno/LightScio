@@ -75,7 +75,7 @@ For an unattended rack computer, also turn on automatic user login and turn off 
 
 So that the rack computer can stay where it is, the Live tab can turn on a small **control web app** on the local network (*Controllo da telefono o tablet*; off by default). It is remembered with the show, so it comes back on every time the show is opened, also when the computer starts with it. The Live tab shows the address to open in the browser of a phone or tablet on the same network (e.g. `http://192.168.1.20:8787`; the port can be changed) and how many devices are connected.
 
-The page is made for phones and adapts to tablets. It never edits songs and scenes:
+The page is made for phones and adapts to tablets. It never edits songs and scenes. A device sees only the **Live**; in the menu (☰, top left) the **Modalità admin** switch asks for the admin code (set next to the port in the Live tab and saved with the project: six random digits in a new project, and in a project from an older version, which then counts as changed until it is saved; empty = no code) and then shows the other pages on that device, until the switch is turned off (no code needed). The code is checked by LightSciò, not by the page; the network itself is trusted, so the commands are not checked further. In admin mode:
 
 - **Live:** on air / stopped, song, scene, part and time, whether MIDI arrives; a big **blackout** button and the **master intensity**.
 - **Connections:** MIDI input port and channel, DMX interface type and port, with their state (normally already connected by the automatic start).
@@ -84,9 +84,9 @@ The page is made for phones and adapts to tablets. It never edits songs and scen
   - **Moving-head positions:** pick a saved position and its heads light up where it points; move all of them or some, with a pad (left / right seen from the audience, towards the back / the audience) in steps of 5°, 1° or 0.25° (hold to repeat). *Annulla le modifiche* puts the position back as it was when opened. Positions are created, renamed and deleted on the computer.
   - **Fixtures on stage, seen from above:** drag a fixture, or set right/left, depth and height in meters. With a group chosen next to the fixture, dragging, − / + and the values move the whole group together. The positions of the moved heads point again at the same places on stage; the plan shows where the selected head points in each position.
 - **Saving:** after the orientation, after editing a position, or with the **💾 Salva** button in the header when there are unsaved changes, you choose: **Salva** (into the open project, the usual save), **Salva una copia…** (a new file next to it, which then is the open project), or *Non ora* (valid until LightSciò is closed).
-- **More → test without player:** select a song, start from a scene or from the beginning, stop, with the same MIDI messages the player would send.
+- **Menu → 🧪 Prova senza player** (a page of its own): select a song, start from a scene or from the beginning, stop, with the same MIDI messages the player would send.
 
-There is no password: anyone on the same network can open the page. On Windows, allow access to private networks the first time the firewall asks.
+There is no password for the Live: anyone on the same network can open the page. On Windows, allow access to private networks the first time the firewall asks.
 
 ## DMX output
 

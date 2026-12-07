@@ -197,47 +197,6 @@ pub fn draw_perspective(
         Stroke::NONE,
     ));
 
-    // drum riser + simple band silhouettes, lit by the front wash
-    let front_light: [f32; 3] = {
-        let mut c = [0.0f32; 3];
-        let mut n = 0.0;
-        for (f, s) in project.fixtures.iter().zip(states) {
-            if project.group_kind(f.group) == GroupKind::FrontWash {
-                let v = visible_dim(s, time);
-                for (acc, v_rgb) in c.iter_mut().zip(s.rgb) {
-                    *acc += v_rgb * v;
-                }
-                n += 1.0;
-            }
-        }
-        if n > 0.0 {
-            [c[0] / n, c[1] / n, c[2] / n]
-        } else {
-            [0.0; 3]
-        }
-    };
-    let body = |k: f32| {
-        Color32::from_rgb(
-            (18.0 + front_light[0] * 120.0 * k) as u8,
-            (18.0 + front_light[1] * 120.0 * k) as u8,
-            (22.0 + front_light[2] * 120.0 * k) as u8,
-        )
-    };
-    let ry = d * 0.62;
-    painter.add(Shape::convex_polygon(
-        vec![cam.p(-1.3, ry - 0.9, 0.5), cam.p(1.3, ry - 0.9, 0.5), cam.p(1.3, ry - 0.9, 0.0), cam.p(-1.3, ry - 0.9, 0.0)],
-        body(0.4),
-        Stroke::NONE,
-    ));
-    for (bx, by, h) in [(0.0f32, ry - 0.2, 1.75f32), (-2.6, d * 0.32, 1.8), (2.6, d * 0.32, 1.85), (0.0, d * 0.18, 1.8)] {
-        let z0 = if (by - (ry - 0.2)).abs() < 0.01 { 0.5 } else { 0.0 };
-        let s = cam.scale_at(by);
-        let foot = cam.p(bx, by, z0);
-        let head = cam.p(bx, by, z0 + h - 0.15);
-        painter.rect_filled(Rect::from_min_max(pos2(foot.x - 0.2 * s, head.y + 0.12 * s), pos2(foot.x + 0.2 * s, foot.y)), 3.0, body(0.8));
-        painter.circle_filled(head, 0.13 * s, body(0.9));
-    }
-
     // trusses
     let truss = Stroke::new(2.0_f32, Color32::from_rgb(90, 90, 100));
     for (ty, tz) in [(0.4f32, st.truss_front), (d - 0.5, st.truss_back)] {

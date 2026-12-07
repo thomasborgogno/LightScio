@@ -60,6 +60,9 @@ pub struct Settings {
     pub web_remote: bool,
     /// TCP port of the control web app.
     pub web_port: u16,
+    /// Code that turns on the admin mode of the control web app on a device (connections,
+    /// lights, stage, test without player); without it the page shows only the live.
+    pub web_code: String,
 }
 
 impl Default for Settings {
@@ -77,12 +80,17 @@ impl Default for Settings {
             any_midi_port: true,
             web_remote: false,
             web_port: crate::web::DEFAULT_PORT,
+            web_code: crate::web::new_code(),
         }
     }
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Project {
+    /// Opened from a file of an older version, which got a new admin code: the project
+    /// counts as changed, so that the code is saved (and stays the same at the next opening).
+    #[serde(skip)]
+    pub new_web_code: bool,
     pub name: String,
     pub stage: Stage,
     pub custom_defs: Vec<FixtureDef>,
@@ -122,6 +130,7 @@ pub struct Rig {
 impl Default for Project {
     fn default() -> Self {
         Project {
+            new_web_code: false,
             name: "Nuovo show".into(),
             stage: Stage::default(),
             custom_defs: vec![],

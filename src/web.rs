@@ -8,6 +8,10 @@
 //!
 //! What lives in the shared state of the output (transport, blackout, master, DMX status)
 //! is read and changed here directly, so it works even when the window is not drawing.
+//! Without the admin mode a device shows only the live; the code of the admin mode is checked
+//! here (so it is not in the page), and the device remembers it. The network is trusted (it
+//! is protected by its password): the other commands are not checked.
+//!
 //! The rest (MIDI connection, ports, orientation, positions, fixtures, saving) is queued for the window, which
 //! also publishes a snapshot of what it knows (`WebState::snapshot`).
 
@@ -19,6 +23,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_PORT: u16 = 8787;
+/// Code of the admin mode of a new project: six random digits (it can be changed in the Live tab).
+pub fn new_code() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    format!("{:06}", h.finish() % 1_000_000)
+}
 const PAGE: &str = include_str!("web/index.html");
 /// Bigger requests are refused (the page only sends small commands).
 const MAX_BODY: u64 = 16 * 1024;
@@ -274,6 +285,14 @@ fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), Stri
     let c = get_str(v, "cmd")?;
     let now = Instant::now();
     match c.as_str() {
+        "admin" => {
+            let code = get_str(v, "code")?;
+            let s = lock(shared);
+            let want = s.project.settings.web_code.trim();
+            if !want.is_empty() && code.trim() != want {
+                return Err("wrong code".into());
+            }
+        }
         "blackout" => lock(shared).blackout = v.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
         "master" => {
             let m = v.get("value").and_then(|x| x.as_f64()).ok_or("value missing")?.clamp(0.0, 1.0) as f32;
@@ -392,6 +411,12 @@ mod tests {
             ]
         );
         assert!(post(port, r#"{"cmd":"fixture_move","moves":[{"id":2,"x":1}]}"#).starts_with("HTTP/1.1 400"));
+        // the admin mode asks for the code of the project
+        let code = lock(&shared).project.settings.web_code.clone();
+        assert!(code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()), "{code}");
+        assert!(post(port, &format!(r#"{{"cmd":"admin","code":"{code}"}}"#)).contains("200 OK"));
+        let wrong = if code == "111111" { "222222" } else { "111111" };
+        assert!(post(port, &format!(r#"{{"cmd":"admin","code":"{wrong}"}}"#)).starts_with("HTTP/1.1 400"));
         // nonsense is refused
         assert!(post(port, r#"{"cmd":"format_disk"}"#).starts_with("HTTP/1.1 400"));
         assert!(post(port, "not json").starts_with("HTTP/1.1 400"));
