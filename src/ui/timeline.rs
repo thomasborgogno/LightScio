@@ -19,6 +19,11 @@ enum Act {
     AddHit(f64),
     DelHit(usize),
     View(f64, f32),
+    /// Placing a copy: the button went down here (time, x).
+    PlacePress(f64, f32),
+    /// Placing a copy: put it here (start, length).
+    Place(f64, f64),
+    CancelPlace,
 }
 
 impl App {
@@ -103,6 +108,24 @@ impl App {
     }
 
     pub fn timeline_controls(&mut self, ui: &mut egui::Ui) {
+        if let Some(pl) = &self.tl.place {
+            let what = pl.name();
+            let linked = pl.linked;
+            let scenes = !pl.scenes.is_empty();
+            let mut cancel = false;
+            ui.horizontal(|ui| {
+                let msg = match (scenes, linked) {
+                    (true, true) => crate::i18n::t(&format!("🔗 Copia collegata di «{}»: clic sulla timeline per metterla, trascina per sceglierne la durata. Le scene prima e dopo restano com'erano.", what)),
+                    (true, false) => crate::i18n::t(&format!("⧉ Copia di «{}»: clic sulla timeline per metterla, trascina per sceglierne la durata. Le scene prima e dopo restano com'erano.", what)),
+                    _ => crate::i18n::t(&format!("⧉ Copia di «{}»: clic sulla corsia dei colpi per metterla.", what)),
+                };
+                ui.label(RichText::new(msg).strong().color(Color32::from_rgb(255, 210, 0)));
+                cancel = ui.button(ts("Annulla (Esc)")).clicked();
+            });
+            if cancel {
+                self.cancel_place();
+            }
+        }
         ui.horizontal(|ui| {
             self.new_scene_button(ui);
             ui.separator();
@@ -359,13 +382,22 @@ impl App {
         let used = |g: &&GroupDef| p.fixtures.iter().any(|f| f.group == g.id);
         let color_group = p.groups.iter().filter(used).find(|g| g.kind == GroupKind::BackWash).or_else(|| p.groups.iter().find(used)).map(|g| g.id as usize).unwrap_or(GroupKind::BackWash.idx());
         let mut cue_boxes: Vec<(usize, Rect)> = vec![];
+        let sel_link = match self.sel {
+            Sel::Cue(i) => song.cues.get(i).and_then(|c| c.link),
+            _ => None,
+        };
+        let mut link_count: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        for l in song.cues.iter().filter_map(|c| c.link) {
+            *link_count.entry(l).or_insert(0) += 1;
+        }
+        let cue_color = |c: &Cue| if c.dark { [70, 70, 80] } else { c.looks.get(color_group).and_then(|l| l.colors.first()).copied().unwrap_or([200, 200, 200]) };
         for (i, c) in song.cues.iter().enumerate() {
             let x = tx(c.time);
             let next_x = song.cues.get(i + 1).map(|n| tx(n.time)).unwrap_or(tx(dur));
             if next_x < x0 || x > rect.right() {
                 continue;
             }
-            let col = if c.dark { [70, 70, 80] } else { c.looks.get(color_group).and_then(|l| l.colors.first()).copied().unwrap_or([200, 200, 200]) };
+            let col = cue_color(c);
             let r = Rect::from_min_max(pos2(x, y_cue + 3.0), pos2(next_x.max(x + 6.0), y_cue + h_cue - 3.0));
             if c.dark {
                 // no scene: dark, with a thin outline
@@ -388,10 +420,15 @@ impl App {
             let selected = self.sel == Sel::Cue(i) || matches!(sel_b, Some((true, a, b)) if i >= a && i <= b);
             if selected {
                 painter_c.rect_stroke(r, 2.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 210, 0)), StrokeKind::Inside);
+            } else if sel_link.is_some() && c.link == sel_link {
+                // the scenes linked to the selected one
+                painter_c.rect_stroke(r, 2.0, Stroke::new(1.5_f32, Color32::from_rgb(120, 200, 255)), StrokeKind::Inside);
             }
             painter_c.line_segment([pos2(x, y_hit), pos2(x, y_end)], Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(col[0], col[1], col[2], 70)));
             let pc = painter_c.with_clip_rect(r.intersect(content));
-            let label = if c.dark { format!("{} {} · {}", i, c.name, ts("buio")) } else { format!("{} {}", i, c.name) };
+            let linked = c.link.is_some_and(|l| link_count.get(&l).copied().unwrap_or(0) > 1);
+            let name = if linked { format!("🔗 {}", c.name) } else { c.name.clone() };
+            let label = if c.dark { format!("{} {} · {}", i, name, ts("buio")) } else { format!("{} {}", i, name) };
             pc.text(pos2(x.max(x0) + 7.0, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.0), if c.dark { Color32::GRAY } else { Color32::WHITE });
             // the whole bar of the scene is clickable
             cue_boxes.push((i, r));
@@ -443,7 +480,8 @@ impl App {
         let mut acts: Vec<Act> = vec![];
         let snap_t = |t: f64, div: f64| if self.tl.snap && song.analysis.is_some() { ana.snap(t, div) } else { t.max(0.0) };
         let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
-        let pressed = !resize_press && !matches!(self.tl.drag, Some(TlDrag::Resize(..))) && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
+        let placing = self.tl.place.is_some();
+        let pressed = !placing && !resize_press && !matches!(self.tl.drag, Some(TlDrag::Resize(..))) && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
         if resp.hovered() {
             let (scroll, zoom, alt, raw) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.alt, i.raw_scroll_delta));
             if alt && (raw.y.abs() + raw.x.abs()) > 0.0 {
@@ -546,15 +584,15 @@ impl App {
             if resp.dragged() && self.tl.drag.is_some() && !matches!(self.tl.drag, Some(TlDrag::Resize(..))) {
                 acts.push(Act::DragTo(xt(p.x)));
             }
-            if resp.double_clicked() && in_content && p.y >= y_cue && p.y < y_hit && !cue_boxes.iter().any(|(_, r)| r.contains(p) && (p.x - r.left()).abs() < 14.0) {
+            if resp.double_clicked() && !placing && in_content && p.y >= y_cue && p.y < y_hit && !cue_boxes.iter().any(|(_, r)| r.contains(p) && (p.x - r.left()).abs() < 14.0) {
                 acts.push(Act::AddCue(snap_t(xt(p.x), 1.0)));
             }
-            if hit_mode && resp.clicked() && in_content && p.y >= y_hit && p.y < y_en && !hit_boxes.iter().any(|(_, r)| r.contains(p)) {
+            if hit_mode && !placing && resp.clicked() && in_content && p.y >= y_hit && p.y < y_en && !hit_boxes.iter().any(|(_, r)| r.contains(p)) {
                 acts.push(Act::AddHit(snap_t(xt(p.x), 2.0)));
             }
             // right click removes a hit (in hit editing); scenes are removed only on purpose
             // (Delete key or the bin of the scene), never by a stray click
-            if resp.secondary_clicked() && in_content && hit_mode && p.y >= y_hit && p.y < y_en {
+            if resp.secondary_clicked() && !placing && in_content && hit_mode && p.y >= y_hit && p.y < y_en {
                 if let Some((i, _)) = hit_boxes.iter().rev().find(|(_, r)| r.contains(p)) {
                     acts.push(Act::DelHit(*i));
                 }
@@ -563,8 +601,76 @@ impl App {
         if resp.drag_stopped() || (self.tl.drag.is_some() && !ui.input(|i| i.pointer.primary_down())) {
             acts.push(Act::EndDrag);
         }
+        // a copy following the mouse: a click puts it down, a drag gives its length
+        if let Some(pl) = &self.tl.place {
+            let scenes = !pl.scenes.is_empty();
+            let spb = if song.analysis.is_some() { ana.spb() } else { 0.5 };
+            let min_len = (pl.scenes.last().map(|c| c.time).unwrap_or(0.0) + spb).min(pl.len.max(spb));
+            let (ly0, ly1) = if scenes { (y_cue, y_hit) } else { (y_hit, y_en) };
+            let div = if scenes { 1.0 } else { 2.0 };
+            let here = pointer.filter(|p| p.x >= x0).map(|p| (snap_t(xt(p.x), div), p.x));
+            let block = match (pl.press, here) {
+                (Some((a, px)), Some((tp, x))) if scenes && (x - px).abs() > 6.0 => Some((a, (tp - a).max(min_len))),
+                (Some((a, _)), _) => Some((a, pl.len)),
+                (None, Some((tp, _))) => Some((tp, pl.len)),
+                (None, None) => None,
+            };
+            if let Some((a, len)) = block {
+                let gold = Color32::from_rgb(255, 210, 0);
+                if scenes {
+                    let r = Rect::from_min_max(pos2(tx(a), ly0 + 1.0), pos2(tx(a + len).max(tx(a) + 6.0), ly1 - 1.0));
+                    for (k, c) in pl.scenes.iter().enumerate().take_while(|(_, c)| c.time < len) {
+                        let s1 = pl.scenes.get(k + 1).map(|n| n.time).unwrap_or(len).min(len);
+                        let col = cue_color(c);
+                        let rr = Rect::from_min_max(pos2(tx(a + c.time), r.top() + 2.0), pos2(tx(a + s1), r.bottom() - 2.0));
+                        painter_c.rect_filled(rr, 2.0, Color32::from_rgba_unmultiplied(col[0] / 3 + 20, col[1] / 3 + 20, col[2] / 3 + 20, 220));
+                        painter_c.rect_filled(Rect::from_min_max(rr.min, pos2(rr.left() + 4.0, rr.bottom())), 1.0, c32(col));
+                        let pc = painter_c.with_clip_rect(rr.intersect(content));
+                        pc.text(pos2(rr.left() + 7.0, rr.center().y), egui::Align2::LEFT_CENTER, &c.name, egui::FontId::proportional(11.0), Color32::WHITE);
+                    }
+                    painter_c.rect_stroke(r, 2.0, Stroke::new(2.0_f32, gold), StrokeKind::Outside);
+                    for xx in [r.left(), r.right()] {
+                        painter_c.line_segment([pos2(xx, y_sec), pos2(xx, y_end)], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 210, 0, 120)));
+                    }
+                    let what = if ana.free_time || song.analysis.is_none() {
+                        format!("{:.1} s", len)
+                    } else {
+                        let bars = len / ana.bar_len().max(0.01);
+                        if (bars - bars.round()).abs() < 0.05 { crate::i18n::t(&format!("{} battute", bars.round())) } else { crate::i18n::t(&format!("{:.0} battiti", len / spb)) }
+                    };
+                    let tag = if pl.linked { format!("🔗 {what}") } else { what };
+                    painter_c.text(pos2(r.right() + 4.0, r.top()), egui::Align2::LEFT_TOP, tag, egui::FontId::proportional(11.0), gold);
+                } else {
+                    for h in &pl.hits {
+                        let x = tx(a + h.time);
+                        let r = Rect::from_min_max(pos2(x - 3.0, ly0 + 4.0), pos2(x - 3.0 + (h.duration as f32 * pps).max(6.0), ly1 - 4.0));
+                        let c = h.kind.color();
+                        painter_c.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 160));
+                        painter_c.rect_stroke(r, 2.0, Stroke::new(2.0_f32, gold), StrokeKind::Outside);
+                    }
+                }
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                }
+                let down = !resize_press && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
+                if down && pl.press.is_none() {
+                    if let Some((tp, x)) = here {
+                        if scenes {
+                            acts.push(Act::PlacePress(tp, x));
+                        } else {
+                            acts.push(Act::Place(tp, 0.0));
+                        }
+                    }
+                } else if pl.press.is_some() && !ui.input(|i| i.pointer.primary_down()) {
+                    acts.push(Act::Place(a, len));
+                }
+            }
+            if resp.secondary_clicked() {
+                acts.push(Act::CancelPlace);
+            }
+        }
         let hover_tip = pointer.filter(|p| p.x >= x0 && resp.hovered()).map(|p| (p, xt(p.x)));
-        if let Some(p) = resp.hover_pos() {
+        if let Some(p) = resp.hover_pos().filter(|_| !placing) {
             let near_cue = p.y >= y_cue && p.y < y_hit && cue_boxes.iter().any(|(_, r)| (p.x - r.left()).abs() < 14.0);
             let near_bound = p.y >= y_sec && p.y < y_cue && song.sections.iter().skip(1).any(|s| (tx(s.start) - p.x).abs() < 5.0);
             if near_cue || near_bound {
@@ -596,7 +702,7 @@ impl App {
             }
         }
         ui.label(
-            RichText::new(ts("Clic: posiziona la riproduzione · clic su una scena: selezionala · Maiusc+clic: seleziona una sequenza (per il loop 🔁) · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕"))
+            RichText::new(ts("Clic: posiziona la riproduzione · clic su una scena: selezionala · Maiusc+clic: seleziona una sequenza (per il loop 🔁) · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Ctrl+C / Ctrl+V: copia e incolla (Ctrl+Maiusc+V: collegata) · Ctrl+D: duplica · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕"))
                 .size(10.5)
                 .color(Color32::from_rgb(130, 130, 145)),
         );
@@ -738,6 +844,13 @@ impl App {
                     self.sel = Sel::Hit(j);
                 }
                 Act::DelHit(i) => self.delete_hit(i),
+                Act::PlacePress(t, x) => {
+                    if let Some(pl) = &mut self.tl.place {
+                        pl.press = Some((t, x));
+                    }
+                }
+                Act::Place(t, len) => self.drop_place(t, len),
+                Act::CancelPlace => self.cancel_place(),
             }
         }
     }

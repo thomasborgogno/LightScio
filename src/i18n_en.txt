@@ -94,7 +94,7 @@ Parti ||| Parts
 Scene (cue) ||| Scenes (cues)
 Colpi ✚ ||| Hits ✚
 Colpi ||| Hits
-Clic: posiziona la riproduzione · clic su una scena: selezionala · Maiusc+clic: seleziona una sequenza (per il loop 🔁) · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕ ||| Click: set the playhead · click a scene: select it · Shift+click: select a sequence (for the 🔁 loop) · drag the start of a scene to move it · double click: new scene · Hits: turn on “Edit hits” to add/move them · Ctrl+wheel: zoom ↔ · Alt+wheel: zoom ↕
+Clic: posiziona la riproduzione · clic su una scena: selezionala · Maiusc+clic: seleziona una sequenza (per il loop 🔁) · trascina l'inizio di una scena per spostarla · doppio clic: nuova scena · Ctrl+C / Ctrl+V: copia e incolla (Ctrl+Maiusc+V: collegata) · Ctrl+D: duplica · Colpi: attiva «Modifica colpi» per aggiungerli/spostarli · Ctrl+rotellina: zoom ↔ · Alt+rotellina: zoom ↕ ||| Click: set the playhead · click a scene: select it · Shift+click: select a sequence (for the 🔁 loop) · drag the start of a scene to move it · double click: new scene · Ctrl+C / Ctrl+V: copy and paste (Ctrl+Shift+V: linked) · Ctrl+D: duplicate · Hits: turn on “Edit hits” to add/move them · Ctrl+wheel: zoom ↔ · Alt+wheel: zoom ↕
 Scena ||| Scene
 Scena {} ||| Scene {0}
 Scena {}: {} ||| Scene {0}: {1}
@@ -1027,3 +1027,38 @@ Mostra o nascondi la traccia negli editor ||| Show or hide the track in the edit
 Ascolta o muta la traccia nell'anteprima ||| Hear or mute the track in the preview
 Aggiorno l'ascolto di «{}» ||| Updating the mix of “{0}”
 Ascolto aggiornato ||| Mix updated
+
+# ---------------- linked scenes, copy and paste
+(ripresa) ||| (resumed)
+Buio ||| Dark
+Copiato: Ctrl+V per incollare ||| Copied: Ctrl+V to paste
+Negli appunti non c'è niente copiato da LightSciò ||| The clipboard holds nothing copied from LightSciò
+Brano incollato ||| Song pasted
+Quello che hai copiato non si può incollare qui ||| What you copied cannot be pasted here
+Le copie collegate si fanno solo nello stesso brano, dalle scene ancora com'erano: questa copia è indipendente ||| Linked copies are made only in the same song, from scenes still as they were: this copy is independent
+Clic sulla corsia dei colpi per mettere la copia · Esc o tasto destro per annullare ||| Click on the hits lane to put the copy down · Esc or right click to cancel
+Clic sulla timeline per mettere la copia (trascina per sceglierne la durata) · Esc o tasto destro per annullare ||| Click on the timeline to put the copy down (drag to choose its length) · Esc or right click to cancel
+Copia annullata ||| Copy cancelled
+Copia collegata messa: le modifiche valgono per tutte le scene collegate ||| Linked copy placed: changes apply to all the linked scenes
+Copia messa ||| Copy placed
+Annulla (Esc) ||| Cancel (Esc)
+Una copia indipendente segue il mouse: clic sulla timeline per metterla dove vuoi, trascina per sceglierne la durata (Ctrl+D) ||| An independent copy follows the mouse: click on the timeline to put it where you want, drag to choose its length (Ctrl+D)
+🔗 Duplica collegata ||| 🔗 Duplicate linked
+Come «Duplica», ma la copia resta collegata: modificando una delle due si modificano tutte (Ctrl+Maiusc+D) ||| Like “Duplicate”, but the copy stays linked: editing one edits them all (Ctrl+Shift+D)
+Scena indipendente ||| Independent scene
+Scollega ||| Unlink
+Questa scena diventa indipendente: tiene com'è, e da ora le sue modifiche valgono solo per lei ||| This scene becomes independent: it stays as it is, and from now on its changes apply to it only
+Collega a… ||| Link to…
+Questa scena prende il contenuto di quella scelta e resta collegata ||| This scene takes the content of the chosen one and stays linked to it
+Collega questa scena a un'altra: prende il suo contenuto, e da ora modificandone una si modificano tutte ||| Link this scene to another: it takes its content, and from now on editing one edits them all
+🔗 Collegata alla scena {}: le modifiche valgono per entrambe ||| 🔗 Linked to scene {0}: changes apply to both
+🔗 Collegata alle scene {}: le modifiche valgono per tutte ||| 🔗 Linked to scenes {0}: changes apply to all
+🔗 Copia collegata di «{}»: clic sulla timeline per metterla, trascina per sceglierne la durata. Le scene prima e dopo restano com'erano. ||| 🔗 Linked copy of “{0}”: click on the timeline to put it down, drag to choose its length. The scenes before and after stay as they were.
+⧉ Copia di «{}»: clic sulla timeline per metterla, trascina per sceglierne la durata. Le scene prima e dopo restano com'erano. ||| ⧉ Copy of “{0}”: click on the timeline to put it down, drag to choose its length. The scenes before and after stay as they were.
+⧉ Copia di «{}»: clic sulla corsia dei colpi per metterla. ||| ⧉ Copy of “{0}”: click on the hits lane to put it down.
+{} colpi ||| {0} hits
+{} scene ||| {0} scenes
+{} battute ||| {0} bars
+{} battiti ||| {0} beats
+Incollati {} fari ({} di un modello che questo progetto non ha) ||| Pasted {0} lights ({1} of a model this project does not have)
+Incollati {} fari ||| Pasted {0} lights

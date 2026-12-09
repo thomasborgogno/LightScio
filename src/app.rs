@@ -68,6 +68,8 @@ pub struct Timeline {
     /// Shift+click: the selection goes on from the selected part / scene (the first) to this
     /// one (index of the same kind). Valid only while the first one is still selected.
     pub range: Option<(Sel, usize)>,
+    /// A copy following the mouse, to be put down with a click (see `ui::clipboard`).
+    pub place: Option<crate::ui::clipboard::Placement>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -327,6 +329,7 @@ impl App {
                 hit_mode: false,
                 grab: 0.0,
                 range: None,
+                place: None,
             },
             sel_set: Default::default(),
             plan_drag: None,
@@ -1035,6 +1038,10 @@ impl eframe::App for App {
             Tab::Songs => self.ui_songs(ctx),
             Tab::Show => self.ui_show(ctx),
             Tab::Live => self.ui_live(ctx),
+        }
+        self.clipboard_keys(ctx);
+        if self.tab != Tab::Show && self.tl.place.is_some() {
+            self.cancel_place();
         }
         self.ui_adapt(ctx);
         self.ui_rig_import(ctx);

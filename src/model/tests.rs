@@ -267,3 +267,81 @@ fn a_head_set_by_hand_follows_too() {
     p.reaim_positions(&[7]);
     assert_eq!((p.positions[0].aims[0].pan, p.positions[0].aims[0].tilt), (0.0, 170.0));
 }
+
+/// A song with scenes at the given times, each with its own colour.
+fn song_with_scenes(times: &[f64]) -> Song {
+    let mut s = Song::new("t", 0);
+    for (k, &t) in times.iter().enumerate() {
+        let mut c = Cue::blank(t, &format!("S{k}"));
+        c.looks[0].intensity = 1.0;
+        c.looks[0].colors = vec![[k as u8 * 40, 0, 0]];
+        s.cues.push(c);
+    }
+    s
+}
+
+#[test]
+fn linked_scenes_share_their_content_but_not_time_name_and_fades() {
+    let mut s = song_with_scenes(&[0.0, 10.0, 20.0]);
+    s.link_to(2, 0);
+    assert_eq!(s.cues[0].link, s.cues[2].link);
+    assert!(s.cues[2].same_content(&s.cues[0]), "the linked scene takes the content");
+    assert_eq!(s.linked_with(0), vec![2]);
+    s.cues[0].looks[0].colors = vec![[0, 0, 255]];
+    s.cues[0].fade = 3.0;
+    s.cues[0].name = "Chorus".into();
+    s.sync_link(0);
+    assert_eq!(s.cues[2].looks[0].colors, vec![[0, 0, 255]]);
+    assert_eq!((s.cues[2].fade, s.cues[2].name.as_str(), s.cues[2].time), (0.3, "S2", 20.0));
+    assert!(s.cues[1].link.is_none() && s.cues[1].looks[0].colors != vec![[0, 0, 255]]);
+    // unlinking keeps the content; a link left to one scene goes away
+    s.unlink(2);
+    assert!(s.cues.iter().all(|c| c.link.is_none()));
+    assert_eq!(s.cues[2].looks[0].colors, vec![[0, 0, 255]]);
+    // old files have no links
+    let c: Cue = serde_json::from_str(r#"{"time":1.0,"name":"x","fade":0.3,"looks":[]}"#).unwrap();
+    assert_eq!(c.link, None);
+}
+
+#[test]
+fn a_placed_copy_leaves_the_show_around_it_as_it_was() {
+    // S0 0-10, S1 10-30, S2 30-
+    let mut s = song_with_scenes(&[0.0, 10.0, 30.0]);
+    let (block, len) = s.scene_block(&[0], 8.0).unwrap();
+    assert_eq!(len, 10.0);
+    // a copy of S0 in the middle of S1, 4 s long
+    let j = s.place_cues(block, 15.0, 4.0).unwrap();
+    let times: Vec<f64> = s.cues.iter().map(|c| c.time).collect();
+    assert_eq!(times, vec![0.0, 10.0, 15.0, 19.0, 30.0]);
+    assert_eq!(j, 2);
+    assert!(s.cues[2].same_content(&s.cues[0]));
+    // S1 goes on after the copy: the same scene, linked
+    assert!(s.cues[3].same_content(&s.cues[1]));
+    assert!(s.cues[3].link.is_some() && s.cues[3].link == s.cues[1].link);
+    assert_eq!(s.cues[4].name, "S2");
+    // a block over scenes replaces them and the one playing at its end goes on
+    let mut s = song_with_scenes(&[0.0, 10.0, 12.0, 30.0]);
+    let (block, _) = s.scene_block(&[0], 8.0).unwrap();
+    s.place_cues(block, 8.0, 6.0).unwrap();
+    let times: Vec<f64> = s.cues.iter().map(|c| c.time).collect();
+    assert_eq!(times, vec![0.0, 8.0, 14.0, 30.0]);
+    assert!(s.cues[2].name.starts_with("S2"), "S2 was playing at 14 s: {}", s.cues[2].name);
+    assert!(s.cues[2].link.is_none(), "S2 is covered by the block: nothing to link it to");
+    // a block ending where a scene starts: nothing to resume
+    let mut s = song_with_scenes(&[0.0, 10.0]);
+    let (block, _) = s.scene_block(&[1], 8.0).unwrap();
+    s.place_cues(block, 4.0, 6.0).unwrap();
+    assert_eq!(s.cues.len(), 3);
+    // before the first scene it was dark: dark again after the block
+    let mut s = song_with_scenes(&[20.0]);
+    let (block, _) = s.scene_block(&[0], 8.0).unwrap();
+    s.place_cues(block, 2.0, 4.0).unwrap();
+    assert!(s.cues[1].dark && s.cues[1].time == 6.0);
+    // a block of two scenes cut short: only what fits
+    let mut s = song_with_scenes(&[0.0, 4.0, 10.0, 40.0]);
+    let (block, len) = s.scene_block(&[0, 1], 8.0).unwrap();
+    assert_eq!(len, 10.0);
+    s.place_cues(block, 20.0, 3.0).unwrap();
+    let times: Vec<f64> = s.cues.iter().map(|c| c.time).collect();
+    assert_eq!(times, vec![0.0, 4.0, 10.0, 20.0, 23.0, 40.0]);
+}

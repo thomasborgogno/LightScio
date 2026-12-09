@@ -155,7 +155,13 @@ impl App {
                 let (a, b) = (s.sections[i].start, s.sections[i].end);
                 let (cues, hits) = autoshow::generate(s, &layout);
                 s.cues.retain(|c| c.time < a - 1e-6 || c.time >= b - 1e-6);
-                s.cues.extend(cues.into_iter().filter(|c| c.time >= a - 1e-6 && c.time < b - 1e-6));
+                // the links of the new scenes must not meet those already in the song
+                let base = s.new_link();
+                s.cues.extend(cues.into_iter().filter(|c| c.time >= a - 1e-6 && c.time < b - 1e-6).map(|mut c| {
+                    c.link = c.link.map(|l| l + base);
+                    c
+                }));
+                s.tidy_links();
                 s.hits.retain(|h| h.time < a - 1e-6 || h.time >= b - 1e-6);
                 s.hits.extend(hits.into_iter().filter(|h| h.time >= a - 1e-6 && h.time < b - 1e-6));
                 s.sort();
@@ -264,7 +270,9 @@ impl App {
         let ana = self.cur_song().and_then(|s| s.analysis.clone()).unwrap_or_default();
         let show_all = self.show_all_groups;
         let mut delete = false;
-        let mut dup = false;
+        let mut dup: Option<bool> = None;
+        let mut unlink = false;
+        let mut link_to: Option<usize> = None;
         let mut jump = None;
         let mut copy_prev = false;
         let mut toggle_faders = false;
@@ -283,6 +291,8 @@ impl App {
         {
             let Some(s) = self.cur_song_mut() else { return };
             let ncues = s.cues.len();
+            let linked = s.linked_with(i);
+            let others: Vec<(usize, String)> = s.cues.iter().enumerate().filter(|(j, _)| *j != i && !linked.contains(j)).map(|(j, c)| (j, format!("{} {}", j, c.name))).collect();
             let Some(c) = s.cues.get_mut(i) else { return };
             c.fix(slots);
             let before = c.clone();
@@ -322,8 +332,15 @@ impl App {
                 if ui.button(ts("▶ Da qui")).clicked() {
                     jump = Some(c.time);
                 }
-                if ui.button(ts("⧉ Duplica")).clicked() {
-                    dup = true;
+                if ui.button(ts("⧉ Duplica")).on_hover_text(ts("Una copia indipendente segue il mouse: clic sulla timeline per metterla dove vuoi, trascina per sceglierne la durata (Ctrl+D)")).clicked() {
+                    dup = Some(false);
+                }
+                if ui
+                    .button(ts("🔗 Duplica collegata"))
+                    .on_hover_text(ts("Come «Duplica», ma la copia resta collegata: modificando una delle due si modificano tutte (Ctrl+Maiusc+D)"))
+                    .clicked()
+                {
+                    dup = Some(true);
                 }
                 if ui.add_enabled(i > 0, egui::Button::new(ts("⇐ Copia la precedente"))).clicked() {
                     copy_prev = true;
@@ -333,6 +350,36 @@ impl App {
                 }
             });
             let _ = ncues;
+            // linked scenes
+            ui.horizontal_wrapped(|ui| {
+                if linked.is_empty() {
+                    ui.label(RichText::new(ts("Scena indipendente")).color(Color32::GRAY));
+                } else {
+                    let names: Vec<String> = linked.iter().map(|j| j.to_string()).collect();
+                    let txt = if linked.len() == 1 {
+                        t(&format!("🔗 Collegata alla scena {}: le modifiche valgono per entrambe", names[0]))
+                    } else {
+                        t(&format!("🔗 Collegata alle scene {}: le modifiche valgono per tutte", names.join(", ")))
+                    };
+                    ui.label(RichText::new(txt).color(Color32::from_rgb(120, 200, 255)));
+                    if ui.small_button(ts("Scollega")).on_hover_text(ts("Questa scena diventa indipendente: tiene com'è, e da ora le sue modifiche valgono solo per lei")).clicked() {
+                        unlink = true;
+                    }
+                }
+                egui::ComboBox::from_id_salt("link_to")
+                    .selected_text(ts("Collega a…"))
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        ui.label(RichText::new(ts("Questa scena prende il contenuto di quella scelta e resta collegata")).size(11.0).color(Color32::GRAY));
+                        for (j, name) in &others {
+                            if ui.selectable_label(false, name).clicked() {
+                                link_to = Some(*j);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(ts("Collega questa scena a un'altra: prende il suo contenuto, e da ora modificandone una si modificano tutte"));
+            });
             // quick edits of the whole scene
             if !c.dark {
                 ui.horizontal_wrapped(|ui| {
@@ -593,6 +640,8 @@ impl App {
         // the engine, the timeline and the MIDI notes need the scenes in time order
         if let Some((_, (time, name))) = &edit {
             if let Some(s) = self.cur_song_mut() {
+                // the linked scenes get the change
+                s.sync_link(i);
                 s.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
                 if let Some(j) = s.cues.iter().position(|c| c.time == *time && c.name == *name) {
                     self.sel = Sel::Cue(j);
@@ -605,8 +654,11 @@ impl App {
         }
         if release_channels {
             self.push_undo();
-            if let Some(c) = self.cur_song_mut().and_then(|s| s.cues.get_mut(i)) {
-                c.channels.clear();
+            if let Some(s) = self.cur_song_mut() {
+                if let Some(c) = s.cues.get_mut(i) {
+                    c.channels.clear();
+                }
+                s.sync_link(i);
             }
         }
         if let Some(t) = jump {
@@ -619,6 +671,7 @@ impl App {
                 if i > 0 && i < s.cues.len() {
                     s.cues[i].looks = s.cues[i - 1].looks.clone();
                     s.cues[i].channels = s.cues[i - 1].channels.clone();
+                    s.sync_link(i);
                 }
             }
         }
@@ -630,20 +683,23 @@ impl App {
                 if let Some(t) = s.cues.get(i).map(|c| c.time) {
                     let looks = autoshow::scene_looks(s, &layout, t, salt);
                     s.cues[i].looks = looks;
+                    s.sync_link(i);
                 }
             }
         }
-        if dup {
+        if let Some(linked) = dup {
+            self.duplicate_selection(linked);
+        }
+        if unlink {
             self.push_undo();
-            let bar = ana.bar_len().max(0.5);
             if let Some(s) = self.cur_song_mut() {
-                let mut c = s.cues[i].clone();
-                c.time += bar;
-                c.name = crate::i18n::t(&format!("{} (copia)", c.name));
-                let (t, n) = (c.time, c.name.clone());
-                s.cues.insert(i + 1, c);
-                s.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
-                self.sel = Sel::Cue(s.cues.iter().position(|c| c.time == t && c.name == n).unwrap_or(i + 1));
+                s.unlink(i);
+            }
+        }
+        if let Some(j) = link_to {
+            self.push_undo();
+            if let Some(s) = self.cur_song_mut() {
+                s.link_to(i, j);
             }
         }
         if delete {

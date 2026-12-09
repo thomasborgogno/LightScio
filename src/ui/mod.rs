@@ -4,6 +4,7 @@
 
 pub mod analysis;
 pub mod catalog;
+pub mod clipboard;
 pub mod adapt;
 pub mod autolive;
 pub mod faders;

@@ -306,6 +306,19 @@ impl Hit {
     }
 }
 
+/// Links left to one scene only are dropped.
+pub fn tidy_links(cues: &mut [Cue]) {
+    let mut n = std::collections::HashMap::new();
+    for l in cues.iter().filter_map(|c| c.link) {
+        *n.entry(l).or_insert(0) += 1;
+    }
+    for c in cues.iter_mut() {
+        if c.link.is_some_and(|l| n[&l] < 2) {
+            c.link = None;
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Song {
     pub name: String,
@@ -386,5 +399,128 @@ impl Song {
     }
     pub fn section_at(&self, t: f64) -> Option<usize> {
         self.sections.iter().position(|s| t >= s.start && t < s.end)
+    }
+
+    // ------------------------------------------------------------ linked scenes
+
+    /// A link id no scene of the song uses yet.
+    pub fn new_link(&self) -> u32 {
+        self.cues.iter().filter_map(|c| c.link).max().unwrap_or(0) + 1
+    }
+    /// The link of scene i, made now when it has none.
+    pub fn ensure_link(&mut self, i: usize) -> u32 {
+        match self.cues[i].link {
+            Some(l) => l,
+            None => {
+                let l = self.new_link();
+                self.cues[i].link = Some(l);
+                l
+            }
+        }
+    }
+    /// The other scenes linked to scene i.
+    pub fn linked_with(&self, i: usize) -> Vec<usize> {
+        let Some(l) = self.cues.get(i).and_then(|c| c.link) else { return vec![] };
+        (0..self.cues.len()).filter(|&j| j != i && self.cues[j].link == Some(l)).collect()
+    }
+    /// After scene i changed: the scenes linked to it get its content.
+    pub fn sync_link(&mut self, i: usize) {
+        let Some(src) = self.cues.get(i).cloned() else { return };
+        let Some(l) = src.link else { return };
+        for (j, c) in self.cues.iter_mut().enumerate() {
+            if j != i && c.link == Some(l) && !c.same_content(&src) {
+                c.take_content(&src);
+            }
+        }
+    }
+    /// Scene j joins the scenes linked with scene i, taking their content.
+    pub fn link_to(&mut self, j: usize, i: usize) {
+        if i == j || i >= self.cues.len() || j >= self.cues.len() {
+            return;
+        }
+        let l = self.ensure_link(i);
+        let src = self.cues[i].clone();
+        self.cues[j].take_content(&src);
+        self.cues[j].link = Some(l);
+        self.tidy_links();
+    }
+    /// Scene i goes its own way: it keeps its content, later edits are only its own.
+    pub fn unlink(&mut self, i: usize) {
+        if let Some(c) = self.cues.get_mut(i) {
+            c.link = None;
+        }
+        self.tidy_links();
+    }
+    /// Links left to one scene only are dropped.
+    pub fn tidy_links(&mut self) {
+        tidy_links(&mut self.cues);
+    }
+
+    /// The scenes `from` (indices, in order) as a block to put somewhere else: copies with the
+    /// times from the start of the first, and how long the block lasts (up to the next scene;
+    /// the last scene of the song lasts at most `max_last` seconds).
+    pub fn scene_block(&self, from: &[usize], max_last: f64) -> Option<(Vec<Cue>, f64)> {
+        let first = self.cues.get(*from.first()?)?.time;
+        let mut cues = vec![];
+        for &i in from {
+            let mut c = self.cues.get(i)?.clone();
+            c.time -= first;
+            cues.push(c);
+        }
+        let last = *from.last()?;
+        let end = match self.cues.get(last + 1) {
+            Some(n) => n.time,
+            None => self.cues[last].time + (self.show_end() - self.cues[last].time).clamp(0.5, max_last.max(0.5)),
+        };
+        Some((cues, (end - first).max(0.05)))
+    }
+
+    /// Put the scenes `new` (times from 0) over [t, t + len). The scenes that started in there
+    /// are replaced; at t + len the scene that was playing there goes on (a copy linked to it),
+    /// so the show before and after the block stays as it was. Returns the index of the first
+    /// new scene.
+    pub fn place_cues(&mut self, new: Vec<Cue>, t: f64, len: f64) -> Option<usize> {
+        const EPS: f64 = 1e-4;
+        if new.is_empty() {
+            return None;
+        }
+        let t = t.max(0.0);
+        let end = t + len.max(0.05);
+        // what played at the end of the block, before it came
+        let resume = match self.cues.iter().rposition(|c| c.time <= end + EPS) {
+            // a scene starts right there: nothing to resume
+            Some(k) if (self.cues[k].time - end).abs() <= EPS => None,
+            Some(k) => {
+                // it stays before the block: the two parts of it are one scene, linked
+                // (a scene covered by the block keeps its own links)
+                if self.cues[k].time < t - EPS {
+                    self.ensure_link(k);
+                }
+                let mut r = self.cues[k].clone();
+                let suffix = ts("(ripresa)");
+                if !r.name.ends_with(suffix) {
+                    r.name = format!("{} {}", r.name, suffix);
+                }
+                r.time = end;
+                r.fade = r.fade.min(0.05);
+                Some(r)
+            }
+            // dark before the first scene: dark again after the block
+            None => {
+                let mut d = Cue::blank(end, ts("Buio"));
+                d.dark = true;
+                d.fade = 0.05;
+                Some(d)
+            }
+        };
+        self.cues.retain(|c| c.time < t - EPS || c.time >= end - EPS);
+        for mut c in new.into_iter().filter(|c| c.time < end - t - EPS) {
+            c.time += t;
+            self.cues.push(c);
+        }
+        self.cues.extend(resume);
+        self.cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+        self.tidy_links();
+        self.cues.iter().position(|c| (c.time - t).abs() <= EPS)
     }
 }

@@ -324,6 +324,9 @@ impl App {
                 if release_all {
                     c.channels.clear();
                 }
+                if let (Some(i), Some(s)) = (cue_idx, self.project.songs.get_mut(song)) {
+                    s.sync_link(i);
+                }
             }
             None => {
                 for id in &targets {

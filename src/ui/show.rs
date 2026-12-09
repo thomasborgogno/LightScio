@@ -82,6 +82,7 @@ impl App {
             if i < s.cues.len() {
                 s.cues.remove(i);
             }
+            s.tidy_links();
         }
         self.sel = Sel::None;
     }

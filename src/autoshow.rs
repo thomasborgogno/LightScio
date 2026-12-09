@@ -521,6 +521,11 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
     let bar = a.bar_len();
     let mut cues = vec![];
     let mut hits = vec![];
+    // what each scene is (kind of part, energy, variation, part after it): the scenes that are
+    // the same thing in the song (every loud chorus, the build-up before each of them) get
+    // the same look, linked
+    let mut keys: Vec<Option<SceneKey>> = vec![];
+    let level = |i: f32| (i * 5.0).floor().clamp(0.0, 4.0) as u8;
     for (si, s) in song.sections.iter().enumerate() {
         let prev_i = if si > 0 { song.sections[si - 1].intensity } else { 0.0 };
         let calm = s.intensity < 0.35 || matches!(s.kind, SectionKind::Intro | SectionKind::Outro);
@@ -531,9 +536,10 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         } else {
             0.05
         };
-        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance), salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false };
+        let mut c = Cue { time: s.start, name: s.label.clone(), fade, looks: layout.looks(&section_looks(s.kind, s.intensity, &pals, 0, dance), salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false, link: None };
         c.fix(layout.slots);
         cues.push(c);
+        keys.push(Some((0, s.kind, level(s.intensity), 0, None)));
         // variation every 8 bars inside long sections
         let bars = ((s.end - s.start) / bar).round() as usize;
         if bars >= 16 {
@@ -549,9 +555,11 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                     channels: vec![],
                     fade_out: 0.0,
                     dark: false,
+                    link: None,
                 };
                 c.fix(layout.slots);
                 cues.push(c);
+                keys.push(Some((1, s.kind, level(s.intensity), var, None)));
                 k += 8;
                 var += 1;
             }
@@ -584,9 +592,10 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                     looks[GroupKind::HeadsBack.idx()].move_rate = 2.0;
                 }
                 let name = if roll { crate::i18n::t(&format!("Rullata verso {}", n.label)) } else { crate::i18n::t(&format!("Salita verso {}", n.label)) };
-                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks, salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false };
+                let mut c = Cue { time: t, name, fade: 0.05, looks: layout.looks(&looks, salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false, link: None };
                 c.fix(layout.slots);
                 cues.push(c);
+                keys.push(Some((2, s.kind, level(s.intensity), roll as usize * 2 + build as usize, Some(n.kind))));
                 if build && n.intensity > 0.85 {
                     hits.push(Hit::new(n.start - a.spb() * 2.0, HitKind::Strobe, a.spb() * 2.0 - 0.02));
                 }
@@ -597,6 +606,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
             }
         }
     }
+    link_repeats(&mut cues, &keys);
     // stops and accents
     for &(t, d) in &a.stops {
         hits.push(Hit::new(t, HitKind::Blackout, (d - 0.02).max(0.05)));
@@ -622,7 +632,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         looks[GroupKind::Blinders.idx()].intensity = 0.0;
         looks[GroupKind::Strobes.idx()].intensity = 0.0;
         cues.retain(|c| c.time < t - 0.05);
-        let mut c = Cue { time: t, name: crate::i18n::ts("Colpo finale").to_string(), fade: 0.0, looks: layout.looks(&looks, salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false };
+        let mut c = Cue { time: t, name: crate::i18n::ts("Colpo finale").to_string(), fade: 0.0, looks: layout.looks(&looks, salt(cues.len()), &pals), channels: vec![], fade_out: 0.0, dark: false, link: None };
         c.fix(layout.slots);
         cues.push(c);
         let mut end = Cue::blank(t + 0.3, crate::i18n::ts("Buio finale"));
@@ -638,9 +648,40 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
             cues.push(end);
         }
     }
+    tidy_links(&mut cues);
     cues.sort_by(|x, y| x.time.total_cmp(&y.time));
     hits.sort_by(|x, y| x.time.total_cmp(&y.time));
     (cues, hits)
+}
+
+/// (what made it: 0 part, 1 variation, 2 passage; kind of part; energy level; variation; next part)
+type SceneKey = (u8, SectionKind, u8, usize, Option<SectionKind>);
+
+/// The scenes with the same key take the look of the first of them, linked.
+fn link_repeats(cues: &mut [Cue], keys: &[Option<SceneKey>]) {
+    let mut first: std::collections::HashMap<SceneKey, usize> = std::collections::HashMap::new();
+    let mut next_link = cues.iter().filter_map(|c| c.link).max().unwrap_or(0) + 1;
+    for (i, key) in keys.iter().enumerate().take(cues.len()) {
+        let Some(key) = key else { continue };
+        match first.get(key) {
+            None => {
+                first.insert(*key, i);
+            }
+            Some(&f) => {
+                let l = match cues[f].link {
+                    Some(l) => l,
+                    None => {
+                        next_link += 1;
+                        cues[f].link = Some(next_link - 1);
+                        next_link - 1
+                    }
+                };
+                let src = cues[f].clone();
+                cues[i].take_content(&src);
+                cues[i].link = Some(l);
+            }
+        }
+    }
 }
 
 /// The loudest value of the envelope (at ENV_FPS) between two times.
@@ -767,6 +808,7 @@ Reply with ONLY one JSON object (no prose, no code fences) with this exact shape
 - "time" in seconds from the song start; place cues on beats (beat length = 60/bpm s, first downbeat at first_downbeat_s). If "tempo_changes" is true the tempo is not steady: bpm is only an average and there is no beat grid, so place cues at the section starts, accents and stops instead (and change looks inside long sections at musically sensible times).
 - Use at least one cue per section and change looks every 8 bars inside long sections; between 10 and 60 cues.
 - "name": short {lang} name (e.g. {ex}).
+- Optional "link": a short id (e.g. "chorus"). Cues with the same "link" are the same scene repeated in the song (e.g. every chorus): they get the looks of the first of them, and stay linked so editing one edits all. Give them the same looks; use it for parts that really repeat.
 - "fade": seconds of crossfade into the cue (0.05 for punchy changes, 1-3 for calm ones). Optional "fade_out": seconds before the next cue in which this one already starts to fade into it (one smooth crossfade together with the next cue's "fade"); leave it out for changes on the beat.
 - GROUP keys: only the "key" of the groups listed in rig_groups ({gk}). "type" tells what a group is for; when several groups have the same type (e.g. wash and spot moving heads both at the back), give them different but matching looks (other colours of the palette, complementary movements).
 - LOOK = {{"intensity":0..1,"colors":[[r,g,b],...1-3 colors 0-255],"effect":E,"rate":beats per effect cycle (0.25-16),"movement":M,"move_size":0..1,"move_rate":beats per movement cycle (1-32),"tilt":degrees from vertical towards the audience (-30..80),"spread":0..1 phase spread between fixtures,"strobe":0..1 (0 = off),"mirror":true/false (moving heads on the left side do the movement mirrored, for symmetric looks),"color_spread":"Same"|"Alternate"|"Mirror" (how the colours go to the lights of the group from left to right: all the first colour; one after the other; symmetric with the first colour on the outer lights)}}
@@ -917,6 +959,8 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
     let ana = song.analysis.as_ref();
     let dur = song.duration();
     let mut cues = vec![];
+    // scenes with the same "link" name are the same look, repeated (linked)
+    let mut link_names: Vec<Option<String>> = vec![];
     for c in v.get("cues").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
         let mut t = c.get("time").and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, dur + 30.0);
         if let Some(a) = ana {
@@ -944,7 +988,15 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
         }
         layout.finish(&mut cue.looks, rnd(nonce, cues.len() as u64 + 1), false);
         cues.push(cue);
+        link_names.push(c.get("link").and_then(|x| x.as_str()).map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()));
     }
+    let names: Vec<String> = link_names.iter().flatten().cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let keys: Vec<Option<SceneKey>> = link_names
+        .iter()
+        .map(|n| n.as_ref().and_then(|n| names.iter().position(|x| x == n)).map(|k| (3, SectionKind::Other, 0, k, None)))
+        .collect();
+    link_repeats(&mut cues, &keys);
+    tidy_links(&mut cues);
     if cues.is_empty() {
         return Err("Claude non ha prodotto nessuna scena".into());
     }
@@ -1009,6 +1061,35 @@ mod tests {
         assert!(GroupKind::ALL.iter().filter(|g| optional_in_calm(**g)).all(|g| looks[g.idx()].intensity == 1.0));
         // what Claude sends is rounded to two decimals
         assert_eq!(parse_look(&serde_json::json!({"intensity": 0.8944})).intensity, 0.89);
+    }
+
+    #[test]
+    fn repeated_parts_get_linked_scenes() {
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let layout = Layout::of(&p, &crate::catalog::builtin());
+        let mut s = Song::new("t", 0);
+        s.analysis = Some(Analysis { bpm: 120.0, beats_per_bar: 4, duration: 100.0, ..Default::default() });
+        let part = |start: f64, kind: SectionKind, intensity: f32| Section { start, end: start + 16.0, kind, label: format!("{kind:?}"), intensity };
+        s.sections = vec![
+            part(0.0, SectionKind::Verse, 0.5),
+            part(16.0, SectionKind::Chorus, 0.9),
+            part(32.0, SectionKind::Verse, 0.5),
+            part(48.0, SectionKind::Chorus, 0.9),
+            part(64.0, SectionKind::Bridge, 0.5),
+        ];
+        let (cues, _) = generate(&s, &layout);
+        let at = |t: f64| cues.iter().find(|c| (c.time - t).abs() < 1e-6).unwrap();
+        let (c1, c2) = (at(16.0), at(48.0));
+        assert!(c1.link.is_some() && c1.link == c2.link && c1.same_content(c2), "the two choruses are one scene");
+        assert!(at(0.0).link.is_some() && at(0.0).link == at(32.0).link);
+        assert_ne!(at(0.0).link, c1.link);
+        assert!(at(64.0).link.is_none(), "the bridge is only once");
+        // Claude can link scenes by name
+        let text = r#"{"cues":[{"time":0,"name":"a","link":"ch","looks":{"g0":{"intensity":1}}},{"time":4,"name":"b"},{"time":8,"name":"c","link":"ch"}]}"#;
+        let (cues, _) = parse_claude(text, &s, &layout).unwrap();
+        assert!(cues[0].link.is_some() && cues[0].link == cues[2].link && cues[1].link.is_none());
+        assert!(cues[0].same_content(&cues[2]));
     }
 
     #[test]
