@@ -217,8 +217,8 @@ pub struct Cue {
     pub looks: Vec<GroupLook>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<CueChannel>,
-    /// Linked scenes (same id in the song) share their content (`looks`, `channels`, `dark`):
-    /// editing one edits them all. Time, name and fades stay each its own.
+    /// Linked scenes (same id in the song) are one scene repeated: they share everything but
+    /// the time (see `same_content`), so editing one edits them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<u32>,
 }
@@ -227,15 +227,13 @@ impl Cue {
     pub fn blank(time: f64, name: &str) -> Cue {
         Cue { time, name: name.to_string(), fade: 0.3, fade_out: 0.0, dark: false, looks: vec![GroupLook::default(); GroupKind::ALL.len()], channels: vec![], link: None }
     }
-    /// What linked scenes share: the looks, the channels set by hand, the dark.
+    /// What linked scenes share: everything but the time (and the link itself).
     pub fn same_content(&self, o: &Cue) -> bool {
-        self.looks == o.looks && self.channels == o.channels && self.dark == o.dark
+        Cue { time: o.time, link: o.link, ..self.clone() } == *o
     }
-    /// Take the content (looks, channels, dark) of another scene.
+    /// Take the content of another scene (everything but the time and the link).
     pub fn take_content(&mut self, o: &Cue) {
-        self.looks = o.looks.clone();
-        self.channels = o.channels.clone();
-        self.dark = o.dark;
+        *self = Cue { time: self.time, link: self.link, ..o.clone() };
     }
     /// One look per group slot (`Project::look_slots`), no empty colour lists.
     pub fn fix(&mut self, slots: usize) {

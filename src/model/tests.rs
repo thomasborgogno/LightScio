@@ -281,7 +281,7 @@ fn song_with_scenes(times: &[f64]) -> Song {
 }
 
 #[test]
-fn linked_scenes_share_their_content_but_not_time_name_and_fades() {
+fn linked_scenes_share_everything_but_the_time() {
     let mut s = song_with_scenes(&[0.0, 10.0, 20.0]);
     s.link_to(2, 0);
     assert_eq!(s.cues[0].link, s.cues[2].link);
@@ -292,7 +292,7 @@ fn linked_scenes_share_their_content_but_not_time_name_and_fades() {
     s.cues[0].name = "Chorus".into();
     s.sync_link(0);
     assert_eq!(s.cues[2].looks[0].colors, vec![[0, 0, 255]]);
-    assert_eq!((s.cues[2].fade, s.cues[2].name.as_str(), s.cues[2].time), (0.3, "S2", 20.0));
+    assert_eq!((s.cues[2].fade, s.cues[2].name.as_str(), s.cues[2].time), (3.0, "Chorus", 20.0));
     assert!(s.cues[1].link.is_none() && s.cues[1].looks[0].colors != vec![[0, 0, 255]]);
     // unlinking keeps the content; a link left to one scene goes away
     s.unlink(2);
@@ -325,7 +325,7 @@ fn a_placed_copy_leaves_the_show_around_it_as_it_was() {
     s.place_cues(block, 8.0, 6.0).unwrap();
     let times: Vec<f64> = s.cues.iter().map(|c| c.time).collect();
     assert_eq!(times, vec![0.0, 8.0, 14.0, 30.0]);
-    assert!(s.cues[2].name.starts_with("S2"), "S2 was playing at 14 s: {}", s.cues[2].name);
+    assert_eq!(s.cues[2].name, "S2", "S2 was playing at 14 s");
     assert!(s.cues[2].link.is_none(), "S2 is covered by the block: nothing to link it to");
     // a block ending where a scene starts: nothing to resume
     let mut s = song_with_scenes(&[0.0, 10.0]);

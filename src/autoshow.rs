@@ -525,6 +525,10 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
     // the same thing in the song (every loud chorus, the build-up before each of them) get
     // the same look, linked
     let mut keys: Vec<Option<SceneKey>> = vec![];
+    // the name of linked scenes: the one of the kind of part, without the number ("Ritornello",
+    // not "Ritornello 2"), unless the part was named by hand
+    let mut names: Vec<Option<String>> = vec![];
+    let part_name = |s: &Section| if is_default_label(&s.label, s.kind) { s.kind.label().to_string() } else { s.label.clone() };
     let level = |i: f32| (i * 5.0).floor().clamp(0.0, 4.0) as u8;
     for (si, s) in song.sections.iter().enumerate() {
         let prev_i = if si > 0 { song.sections[si - 1].intensity } else { 0.0 };
@@ -540,6 +544,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
         c.fix(layout.slots);
         cues.push(c);
         keys.push(Some((0, s.kind, level(s.intensity), 0, None)));
+        names.push(Some(part_name(s)));
         // variation every 8 bars inside long sections
         let bars = ((s.end - s.start) / bar).round() as usize;
         if bars >= 16 {
@@ -560,6 +565,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                 c.fix(layout.slots);
                 cues.push(c);
                 keys.push(Some((1, s.kind, level(s.intensity), var, None)));
+                names.push(Some(format!("{} · var {}", part_name(s), var)));
                 k += 8;
                 var += 1;
             }
@@ -596,6 +602,8 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
                 c.fix(layout.slots);
                 cues.push(c);
                 keys.push(Some((2, s.kind, level(s.intensity), roll as usize * 2 + build as usize, Some(n.kind))));
+                let to = part_name(n);
+                names.push(Some(if roll { crate::i18n::t(&format!("Rullata verso {}", to)) } else { crate::i18n::t(&format!("Salita verso {}", to)) }));
                 if build && n.intensity > 0.85 {
                     hits.push(Hit::new(n.start - a.spb() * 2.0, HitKind::Strobe, a.spb() * 2.0 - 0.02));
                 }
@@ -606,7 +614,7 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
             }
         }
     }
-    link_repeats(&mut cues, &keys);
+    link_repeats(&mut cues, &keys, &names);
     // stops and accents
     for &(t, d) in &a.stops {
         hits.push(Hit::new(t, HitKind::Blackout, (d - 0.02).max(0.05)));
@@ -657,8 +665,9 @@ pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {
 /// (what made it: 0 part, 1 variation, 2 passage; kind of part; energy level; variation; next part)
 type SceneKey = (u8, SectionKind, u8, usize, Option<SectionKind>);
 
-/// The scenes with the same key take the look of the first of them, linked.
-fn link_repeats(cues: &mut [Cue], keys: &[Option<SceneKey>]) {
+/// The scenes with the same key become copies of the first of them, linked (with the name
+/// in `names` for them all, when there is one).
+fn link_repeats(cues: &mut [Cue], keys: &[Option<SceneKey>], names: &[Option<String>]) {
     let mut first: std::collections::HashMap<SceneKey, usize> = std::collections::HashMap::new();
     let mut next_link = cues.iter().filter_map(|c| c.link).max().unwrap_or(0) + 1;
     for (i, key) in keys.iter().enumerate().take(cues.len()) {
@@ -673,6 +682,9 @@ fn link_repeats(cues: &mut [Cue], keys: &[Option<SceneKey>]) {
                     None => {
                         next_link += 1;
                         cues[f].link = Some(next_link - 1);
+                        if let Some(Some(n)) = names.get(f) {
+                            cues[f].name = n.clone();
+                        }
                         next_link - 1
                     }
                 };
@@ -995,7 +1007,7 @@ pub fn parse_claude(text: &str, song: &Song, layout: &Layout) -> Result<(Vec<Cue
         .iter()
         .map(|n| n.as_ref().and_then(|n| names.iter().position(|x| x == n)).map(|k| (3, SectionKind::Other, 0, k, None)))
         .collect();
-    link_repeats(&mut cues, &keys);
+    link_repeats(&mut cues, &keys, &[]);
     tidy_links(&mut cues);
     if cues.is_empty() {
         return Err("Claude non ha prodotto nessuna scena".into());
@@ -1070,7 +1082,7 @@ mod tests {
         let layout = Layout::of(&p, &crate::catalog::builtin());
         let mut s = Song::new("t", 0);
         s.analysis = Some(Analysis { bpm: 120.0, beats_per_bar: 4, duration: 100.0, ..Default::default() });
-        let part = |start: f64, kind: SectionKind, intensity: f32| Section { start, end: start + 16.0, kind, label: format!("{kind:?}"), intensity };
+        let part = |start: f64, kind: SectionKind, intensity: f32| Section { start, end: start + 16.0, kind, label: format!("{} {}", kind.label(), (start / 32.0) as u32 + 1), intensity };
         s.sections = vec![
             part(0.0, SectionKind::Verse, 0.5),
             part(16.0, SectionKind::Chorus, 0.9),
@@ -1082,6 +1094,7 @@ mod tests {
         let at = |t: f64| cues.iter().find(|c| (c.time - t).abs() < 1e-6).unwrap();
         let (c1, c2) = (at(16.0), at(48.0));
         assert!(c1.link.is_some() && c1.link == c2.link && c1.same_content(c2), "the two choruses are one scene");
+        assert_eq!(c1.name, SectionKind::Chorus.label(), "one name for both, without the number");
         assert!(at(0.0).link.is_some() && at(0.0).link == at(32.0).link);
         assert_ne!(at(0.0).link, c1.link);
         assert!(at(64.0).link.is_none(), "the bridge is only once");

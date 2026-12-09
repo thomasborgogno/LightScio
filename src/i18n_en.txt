@@ -1029,7 +1029,6 @@ Aggiorno l'ascolto di «{}» ||| Updating the mix of “{0}”
 Ascolto aggiornato ||| Mix updated
 
 # ---------------- linked scenes, copy and paste
-(ripresa) ||| (resumed)
 Buio ||| Dark
 Copiato: Ctrl+V per incollare ||| Copied: Ctrl+V to paste
 Negli appunti non c'è niente copiato da LightSciò ||| The clipboard holds nothing copied from LightSciò

@@ -160,7 +160,7 @@ pub fn intensity_label(i: f32) -> &'static str {
 }
 
 /// Whether a part name is still the default one of its kind ("Strofa", "Strofa 2"...).
-fn is_default_label(label: &str, kind: SectionKind) -> bool {
+pub fn is_default_label(label: &str, kind: SectionKind) -> bool {
     let base = kind.label();
     let l = label.trim();
     l.is_empty() || l == base || l.strip_prefix(base).and_then(|r| r.strip_prefix(' ')).map(|n| n.parse::<u32>().is_ok()).unwrap_or(false)
@@ -497,12 +497,7 @@ impl Song {
                     self.ensure_link(k);
                 }
                 let mut r = self.cues[k].clone();
-                let suffix = ts("(ripresa)");
-                if !r.name.ends_with(suffix) {
-                    r.name = format!("{} {}", r.name, suffix);
-                }
                 r.time = end;
-                r.fade = r.fade.min(0.05);
                 Some(r)
             }
             // dark before the first scene: dark again after the block
