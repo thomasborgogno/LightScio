@@ -36,7 +36,7 @@ impl App {
                         self.midi.connect(&name, self.shared.clone());
                         if self.midi.conn.is_some() {
                             // remembered with the project (saved on Save)
-                            self.project.settings.midi_port = name;
+                            self.project.settings.set_midi_port(name);
                             self.midi_user_off = false;
                         }
                     }
@@ -113,14 +113,7 @@ impl App {
 
         egui::SidePanel::right("dmx").default_width(340.0).resizable(true).show(ctx, |ui| {
             ui.heading(ts("Uscita DMX"));
-            ui.horizontal(|ui| {
-                ui.label(ts("Tipo interfaccia"));
-                let p = &mut self.project.settings.dmx_protocol;
-                egui::ComboBox::from_id_salt("proto").width(200.0).selected_text(p.label()).show_ui(ui, |ui| {
-                    ui.selectable_value(p, DmxProtocol::OpenDmx, DmxProtocol::OpenDmx.label());
-                    ui.selectable_value(p, DmxProtocol::EnttecPro, DmxProtocol::EnttecPro.label());
-                });
-            });
+            ui.label(RichText::new(ts("Interfaccia USB-DMX Open DMX / FTDI")).size(11.0).color(Color32::GRAY));
             ui.horizontal(|ui| {
                 ui.label(ts("Porta"));
                 egui::ComboBox::from_id_salt("dmx_port")
@@ -147,7 +140,7 @@ impl App {
             ui.horizontal(|ui| {
                 if !connected {
                     if ui.add_enabled(!self.dmx_choice.is_empty(), egui::Button::new(RichText::new(ts("▶ Collega")).strong())).clicked() {
-                        self.project.settings.dmx_port = self.dmx_choice.clone();
+                        self.project.settings.set_dmx_port(self.dmx_choice.clone());
                         self.push_project();
                         if let Ok(mut s) = self.shared.lock() {
                             s.dmx.port = Some(self.dmx_choice.clone());

@@ -366,8 +366,7 @@ Spazzata verticale ||| Vertical sweep
 Ballyhoo (caotico) ||| Ballyhoo (chaotic)
 Sul pubblico ||| Over the audience
 Ventaglio ||| Fan
-Open DMX / FTDI (dongle economici) ||| Open DMX / FTDI (low-cost dongles)
-Compatibile Enttec DMX USB Pro ||| Enttec DMX USB Pro compatible
+Interfaccia USB-DMX Open DMX / FTDI ||| Open DMX / FTDI USB-DMX interface
 Dance / elettronico (cassa dritta) ||| Dance / electronic (four on the floor)
 Rock / energico ||| Rock / energetic
 Ballad / tranquillo ||| Ballad / quiet
@@ -470,7 +469,6 @@ Nota stop ||| Stop note
 Messaggi ricevuti ||| Messages received
 Nessun messaggio ancora ||| No messages yet
 Uscita DMX ||| DMX output
-Tipo interfaccia ||| Interface type
 Porta ||| Port
 nessuna ||| none
 Frequenza ||| Rate
@@ -496,7 +494,7 @@ Nota {} → show dall'inizio ||| Note {0} → show from the start
 Canale {} = {}  ({}) ||| Channel {0} = {1}  ({2})
 Ultimo messaggio MIDI {} s fa ||| Last MIDI message {0} s ago
 Uscita DMX non collegata ||| DMX output not connected
-Collegato a {} ({}) ||| Connected to {0} ({1})
+Collegato a {} ||| Connected to {0}
 Errore su {}: {} ||| Error on {0}: {1}
 MIDI Start → show dall'inizio ||| MIDI Start → show from the start
 MIDI Continue → riprende ||| MIDI Continue → resume
@@ -594,7 +592,8 @@ Avvio automatico (computer in rack) ||| Automatic start (rack computer)
 All'apertura di questo show vai in Live e collega MIDI e DMX da solo ||| When this show opens, go to Live and connect MIDI and DMX by itself
 Si collega appena le interfacce sono disponibili e si ricollega se vengono staccate e riattaccate ||| Connects as soon as the interfaces are available and reconnects if they are unplugged and plugged back in
 Se la porta MIDI ricordata non c'è, usa la prima disponibile ||| If the remembered MIDI port is missing, use the first available one
-Ricordati: MIDI «{}», canale {}, DMX «{}» ||| Remembered: MIDI “{0}”, channel {1}, DMX “{2}”
+Ricordati su questo computer («{}»): MIDI «{}», canale {}, DMX «{}» ||| Remembered on this computer (“{0}”): MIDI “{1}”, channel {2}, DMX “{3}”
+Le porte si ricordano per ogni computer: lo stesso progetto aperto su un altro computer usa le porte scelte lì. ||| Ports are remembered for each computer: the same project opened on another computer uses the ports chosen there.
 Avvia LightSciò all'accensione del computer con questo show ||| Start LightSciò with this show when the computer starts
 Salva prima il progetto ||| Save the project first
 All'accensione si aprirà questo show in Live. Salva il progetto per ricordare le impostazioni. ||| At start-up this show will open in Live. Save the project to keep the settings.
@@ -1061,3 +1060,9 @@ Collega questa scena a un'altra: prende il suo contenuto, e da ora modificandone
 {} battiti ||| {0} beats
 Incollati {} fari ({} di un modello che questo progetto non ha) ||| Pasted {0} lights ({1} of a model this project does not have)
 Incollati {} fari ||| Pasted {0} lights
+Ferma lo show prima di sostituire il progetto ||| Stop the show before replacing the project
+File troppo grande ||| File too big
+Codice errato ||| Wrong code
+Progetto sostituito dalla web app: «{}» ||| Project replaced from the web app: “{0}”
+Progetto sostituito: «{}» ||| Project replaced: “{0}”
+La porta {} è occupata o riservata da Windows: uso la {}. Se vuoi un indirizzo fisso scegli un'altra porta (ad es. 9000). ||| Port {0} is taken or reserved by Windows: using {1}. For a fixed address pick another port (e.g. 9000).

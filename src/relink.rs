@@ -70,7 +70,22 @@ fn best_match<'a>(old: &[String], cands: &'a [PathBuf]) -> Option<&'a PathBuf> {
 /// Re-point every track of every song to the files found under `root`.
 /// Tracks whose current file still exists are left alone.
 pub fn relink(songs: &mut [Song], root: &Path) -> RelinkReport {
-    let idx = index_dir(root);
+    relink_with(songs, &index_dir(root))
+}
+
+/// Re-point the missing tracks to the files of `known` (the songs of the project being
+/// replaced, already relinked on this computer) with the same name.
+pub fn relink_from(songs: &mut [Song], known: &[Song]) -> RelinkReport {
+    let mut idx: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for t in known.iter().flat_map(|s| &s.tracks).filter(|t| !t.path.starts_with("demo:") && Path::new(&t.path).is_file()) {
+        if let Some(name) = comps(&t.path).pop() {
+            idx.entry(name).or_default().push(PathBuf::from(&t.path));
+        }
+    }
+    relink_with(songs, &idx)
+}
+
+fn relink_with(songs: &mut [Song], idx: &HashMap<String, Vec<PathBuf>>) -> RelinkReport {
     let mut rep = RelinkReport::default();
     for s in songs.iter_mut() {
         for t in s.tracks.iter_mut() {
@@ -102,6 +117,23 @@ mod tests {
 
     fn tr(path: &str) -> TrackInfo {
         TrackInfo { path: path.into(), name: "x".into(), role: TrackRole::guess("x"), env: vec![], hidden: false, muted: false }
+    }
+
+    #[test]
+    fn relinks_from_the_tracks_of_another_project() {
+        let root = std::env::temp_dir().join(format!("lightscio_relink_from_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("SongA")).unwrap();
+        let here = root.join("SongA").join("Drums.mp3");
+        std::fs::write(&here, b"x").unwrap();
+        let mut known = Song::new("A", 0);
+        known.tracks = vec![tr(&here.display().to_string())];
+        let mut a = Song::new("A", 0);
+        a.tracks = vec![tr(r"C:\Users\me\Show\SongA\drums.mp3"), tr("/elsewhere/bass.mp3")];
+        let mut songs = vec![a];
+        let rep = relink_from(&mut songs, &[known]);
+        assert_eq!(rep, RelinkReport { relinked: 1, already_ok: 0, missing: 1 });
+        assert_eq!(songs[0].tracks[0].path, here.display().to_string());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -295,7 +295,12 @@ impl App {
 pub fn load_project(p: &std::path::Path) -> Result<Project, String> {
     let text = std::fs::read_to_string(p)
         .map_err(|e| crate::i18n::t(&format!("Impossibile aprire {}: {e}", p.display())))?;
-    let mut pr: Project = serde_json::from_str(&text)
+    parse_project(&text)
+}
+
+/// A project from the text of its file (also one sent by the control web app).
+pub fn parse_project(text: &str) -> Result<Project, String> {
+    let mut pr: Project = serde_json::from_str(text)
         .map_err(|e| crate::i18n::t(&format!("File non valido: {e}")))?;
     pr.new_web_code = !text.contains("\"web_code\"");
     pr.fix();

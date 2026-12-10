@@ -16,7 +16,7 @@ impl App {
         }
         self.tab = Tab::Live;
         self.midi_user_off = false;
-        let dmx = self.project.settings.dmx_port.clone();
+        let dmx = self.project.settings.ports().dmx;
         if !dmx.is_empty() {
             self.dmx_choice = dmx.clone();
             if let Ok(mut s) = self.shared.lock() {
@@ -51,7 +51,7 @@ impl App {
         if self.midi_user_off || ports.is_empty() {
             return;
         }
-        let saved = self.project.settings.midi_port.clone();
+        let saved = self.project.settings.ports().midi;
         // same name, or same name without the number Windows sometimes appends
         let base = |s: &str| s.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ').to_lowercase();
         let pick = ports
@@ -79,16 +79,19 @@ impl App {
             ui.checkbox(&mut s.any_midi_port, ts("Se la porta MIDI ricordata non c'è, usa la prima disponibile"));
         });
         let none = ts("nessuna");
+        let ports = s.ports();
         ui.label(
             RichText::new(t(&format!(
-                "Ricordati: MIDI «{}», canale {}, DMX «{}»",
-                if s.midi_port.is_empty() { none } else { s.midi_port.as_str() },
+                "Ricordati su questo computer («{}»): MIDI «{}», canale {}, DMX «{}»",
+                crate::model::computer_name(),
+                if ports.midi.is_empty() { none } else { ports.midi.as_str() },
                 if s.midi_channel == 0 { ts("tutti").to_string() } else { s.midi_channel.to_string() },
-                if s.dmx_port.is_empty() { none } else { s.dmx_port.as_str() }
+                if ports.dmx.is_empty() { none } else { ports.dmx.as_str() }
             )))
             .size(11.0)
             .color(Color32::GRAY),
-        );
+        )
+        .on_hover_text(ts("Le porte si ricordano per ogni computer: lo stesso progetto aperto su un altro computer usa le porte scelte lì."));
         // start at login with this show
         let saved_path = self.path.clone();
         let at_login = match (&self.autostart_show, &saved_path) {

@@ -14,9 +14,13 @@
 //!
 //! The rest (MIDI connection, ports, orientation, positions, fixtures, saving) is queued for the window, which
 //! also publishes a snapshot of what it knows (`WebState::snapshot`).
+//!
+//! `POST /api/project` replaces the open project with the file sent (the project updated on
+//! another computer, for the computer in the rack): it asks for the admin code again and is
+//! refused while the show plays.
 
 use crate::live::{lock, SharedHandle, MAX_CUE_NOTE, NOTE_PLAY_FROM_START, NOTE_STOP};
-use crate::model::{DmxProtocol, PanHome};
+use crate::model::{PanHome, Project};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -33,6 +37,8 @@ pub fn new_code() -> String {
 const PAGE: &str = include_str!("web/index.html");
 /// Bigger requests are refused (the page only sends small commands).
 const MAX_BODY: u64 = 16 * 1024;
+/// Biggest project file accepted by `/api/project`.
+const MAX_PROJECT: u64 = 64 * 1024 * 1024;
 
 /// How the changes made from the phone are kept.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,7 +58,7 @@ pub enum WebCmd {
     MidiDisconnect,
     MidiChannel(u8),
     RefreshPorts,
-    DmxConnect { port: String, protocol: DmxProtocol },
+    DmxConnect(String),
     DmxDisconnect,
     CalibStart(Vec<u32>),
     CalibAnswer(PanHome),
@@ -70,6 +76,8 @@ pub enum WebCmd {
     PosClose,
     /// Place fixtures on stage, all together (a group): (id, x, y, z) in meters, see `FixtureInstance`.
     FixtureMove(Vec<(u32, f32, f32, f32)>),
+    /// Replace the open project with this one (sent from the page) and save it over the open file.
+    ReplaceProject(Box<Project>),
 }
 
 #[derive(Default)]
@@ -99,13 +107,31 @@ pub fn web_lock(web: &WebHandle) -> std::sync::MutexGuard<'_, WebState> {
 pub struct WebServer {
     server: Option<Arc<tiny_http::Server>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The port it listens on.
     pub port: u16,
+    /// The port asked for: another one when that was taken or reserved (see `start`).
+    pub requested: u16,
 }
 
+/// How many ports after the one asked for are tried. Windows with Hyper-V / WSL / Docker
+/// reserves blocks of 100 ports that change at every start (e.g. 8749–8848): past the block.
+const PORT_TRIES: u16 = 250;
+
 impl WebServer {
-    /// Listen on every network interface on `port` (0 = any free port, for the tests).
+    /// Listen on every network interface on `port` (0 = any free port, for the tests); if it
+    /// cannot be used (taken, or reserved by the system), on the first free one after it.
     pub fn start(port: u16, shared: SharedHandle, web: WebHandle, ctx: egui::Context) -> Result<WebServer, String> {
-        let server = Arc::new(tiny_http::Server::http(("0.0.0.0", port)).map_err(|e| e.to_string())?);
+        let requested = port;
+        let first = tiny_http::Server::http(("0.0.0.0", port)).map_err(|e| e.to_string());
+        let server = match first {
+            Ok(s) => s,
+            Err(e) if port == 0 => return Err(e),
+            Err(e) => (1..=PORT_TRIES)
+                .filter_map(|i| port.checked_add(i))
+                .find_map(|p| tiny_http::Server::http(("0.0.0.0", p)).ok())
+                .ok_or(e)?,
+        };
+        let server = Arc::new(server);
         let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
         let s = server.clone();
         let thread = std::thread::Builder::new()
@@ -116,7 +142,7 @@ impl WebServer {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(WebServer { server: Some(server), thread: Some(thread), port })
+        Ok(WebServer { server: Some(server), thread: Some(thread), port, requested })
     }
 }
 
@@ -180,8 +206,48 @@ fn handle(mut req: tiny_http::Request, shared: &SharedHandle, web: &WebHandle, c
                 Err(e) => respond(req, 400, "application/json", json!({"error": e}).to_string()),
             }
         }
+        (tiny_http::Method::Post, "/api/project") => {
+            let result = replace_project(&mut req, shared, web);
+            ctx.request_repaint();
+            match result {
+                Ok(()) => respond(req, 200, "application/json", json!({"ok": true}).to_string()),
+                Err((code, e)) => respond(req, code, "application/json", json!({"error": e}).to_string()),
+            }
+        }
         _ => respond(req, 404, "text/plain", "not found".into()),
     }
+}
+
+/// The code of the admin mode, if the project has one.
+fn check_code(shared: &SharedHandle, code: &str) -> Result<(), String> {
+    let s = lock(shared);
+    let want = s.project.settings.web_code.trim();
+    if !want.is_empty() && code.trim() != want {
+        return Err(crate::i18n::ts("Codice errato").into());
+    }
+    Ok(())
+}
+
+/// A project file sent by the page (header `X-Admin-Code`): checked here, opened by the window.
+fn replace_project(req: &mut tiny_http::Request, shared: &SharedHandle, web: &WebHandle) -> Result<(), (u16, String)> {
+    let code = req.headers().iter().find(|h| h.field.equiv("X-Admin-Code")).map(|h| h.value.as_str().to_string()).unwrap_or_default();
+    check_code(shared, &code).map_err(|e| (403, e))?;
+    if lock(shared).transport.playing {
+        return Err((409, crate::i18n::ts("Ferma lo show prima di sostituire il progetto").into()));
+    }
+    let too_big = || (413, crate::i18n::ts("File troppo grande").to_string());
+    if req.body_length().unwrap_or(0) as u64 > MAX_PROJECT {
+        return Err(too_big());
+    }
+    let mut body = String::new();
+    use std::io::Read;
+    req.as_reader().take(MAX_PROJECT + 1).read_to_string(&mut body).map_err(|e| (400, e.to_string()))?;
+    if body.len() as u64 > MAX_PROJECT {
+        return Err(too_big());
+    }
+    let p = crate::files::parse_project(&body).map_err(|e| (400, e))?;
+    web_lock(web).cmds.push(WebCmd::ReplaceProject(Box::new(p)));
+    Ok(())
 }
 
 /// What the page shows: the snapshot of the window plus the live part read now.
@@ -247,10 +313,7 @@ pub fn parse_cmd(v: &Value) -> Result<WebCmd, String> {
         "midi_disconnect" => WebCmd::MidiDisconnect,
         "midi_channel" => WebCmd::MidiChannel(get_u32(v, "channel")?.min(16) as u8),
         "refresh_ports" => WebCmd::RefreshPorts,
-        "dmx_connect" => WebCmd::DmxConnect {
-            port: get_str(v, "port")?,
-            protocol: serde_json::from_value(v.get("protocol").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?,
-        },
+        "dmx_connect" => WebCmd::DmxConnect(get_str(v, "port")?),
         "dmx_disconnect" => WebCmd::DmxDisconnect,
         "calib_start" => WebCmd::CalibStart(get_ids(v)),
         "calib_answer" => WebCmd::CalibAnswer(serde_json::from_value(v.get("dir").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?),
@@ -287,14 +350,7 @@ fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), Stri
     let c = get_str(v, "cmd")?;
     let now = Instant::now();
     match c.as_str() {
-        "admin" => {
-            let code = get_str(v, "code")?;
-            let s = lock(shared);
-            let want = s.project.settings.web_code.trim();
-            if !want.is_empty() && code.trim() != want {
-                return Err("wrong code".into());
-            }
-        }
+        "admin" => check_code(shared, &get_str(v, "code")?)?,
         "blackout" => lock(shared).blackout = v.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
         // front lights on to talk between the songs: the blackout ends (both fade)
         "front" => {
@@ -433,10 +489,29 @@ mod tests {
         assert!(post(port, &format!(r#"{{"cmd":"admin","code":"{code}"}}"#)).contains("200 OK"));
         let wrong = if code == "111111" { "222222" } else { "111111" };
         assert!(post(port, &format!(r#"{{"cmd":"admin","code":"{wrong}"}}"#)).starts_with("HTTP/1.1 400"));
+        // a new project file: with the code, and not while the show plays
+        web_lock(&web).cmds.clear();
+        let mut other = Project::default();
+        other.name = "Aggiornato".into();
+        let file = serde_json::to_string(&other).unwrap();
+        let upload = |code: &str| {
+            http(port, &format!("POST /api/project HTTP/1.1\r\nHost: x\r\nX-Admin-Code: {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{file}", file.len()))
+        };
+        assert!(upload(wrong).starts_with("HTTP/1.1 403"));
+        assert!(upload(&code).starts_with("HTTP/1.1 409"), "the show is playing");
+        post(port, r#"{"cmd":"test_stop"}"#);
+        assert!(upload(&code).contains("200 OK"));
+        assert!(matches!(&web_lock(&web).cmds[..], [WebCmd::ReplaceProject(p)] if p.name == "Aggiornato"));
+        let bad = "{not a project";
+        assert!(http(port, &format!("POST /api/project HTTP/1.1\r\nHost: x\r\nX-Admin-Code: {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad}", bad.len())).starts_with("HTTP/1.1 400"));
         // nonsense is refused
         assert!(post(port, r#"{"cmd":"format_disk"}"#).starts_with("HTTP/1.1 400"));
         assert!(post(port, "not json").starts_with("HTTP/1.1 400"));
         assert_eq!(web_lock(&web).clients_now(), 1);
+        // the port taken: the next free one
+        let next = WebServer::start(port, shared.clone(), web.clone(), egui::Context::default()).unwrap();
+        assert!(next.port > port && next.requested == port, "{} {}", next.port, next.requested);
+        drop(next);
         drop(server);
         // the port is free again soon (the server can be switched on again)
         let free = (0..40).any(|_| {

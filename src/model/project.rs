@@ -1,7 +1,6 @@
 //! The project file: settings, timeline view, and everything it holds.
 
 use super::*;
-use crate::i18n::ts;
 use serde::{Deserialize, Serialize};
 
 /// Heights and visibility of the timeline lanes (saved with the project).
@@ -23,19 +22,26 @@ impl Default for ViewSettings {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
-pub enum DmxProtocol {
-    OpenDmx,
-    EnttecPro,
+/// The MIDI input and the DMX interface used on one computer.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct DevicePorts {
+    pub midi: String,
+    pub dmx: String,
 }
 
-impl DmxProtocol {
-    pub fn label(self) -> &'static str {
-        match self {
-            DmxProtocol::OpenDmx => ts("Open DMX / FTDI (dongle economici)"),
-            DmxProtocol::EnttecPro => ts("Compatibile Enttec DMX USB Pro"),
-        }
-    }
+/// Name of this computer: the key of its ports in `Settings::device_ports`.
+pub fn computer_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let env = ["COMPUTERNAME", "HOSTNAME"].iter().filter_map(|k| std::env::var(k).ok()).map(|s| s.trim().to_string()).find(|s| !s.is_empty());
+        env.or_else(|| {
+            let out = std::process::Command::new("hostname").output().ok()?;
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!s.is_empty()).then_some(s)
+        })
+        .unwrap_or_else(|| "?".into())
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -43,14 +49,18 @@ impl DmxProtocol {
 pub struct Settings {
     /// 0 = any channel, 1..=16
     pub midi_channel: u8,
-    pub dmx_protocol: DmxProtocol,
     pub dmx_fps: u32,
     pub claude_command: String,
     pub stop_note_at_end: bool,
     pub master: f32,
-    /// Last MIDI input port used (remembered with the project).
+    /// MIDI input and DMX interface last used on each computer, by computer name: the ports
+    /// have other names on another computer (the project goes from home to the rack).
+    pub device_ports: std::collections::BTreeMap<String, DevicePorts>,
+    /// Older files: the ports of one computer, used on a computer that has none of its own
+    /// (no longer saved).
+    #[serde(skip_serializing)]
     pub midi_port: String,
-    /// Last DMX interface port used.
+    #[serde(skip_serializing)]
     pub dmx_port: String,
     /// Opening the project goes straight to Live and connects MIDI/DMX by itself.
     pub auto_live: bool,
@@ -69,11 +79,11 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             midi_channel: 16,
-            dmx_protocol: DmxProtocol::OpenDmx,
             dmx_fps: 40,
             claude_command: "claude".to_string(),
             stop_note_at_end: true,
             master: 1.0,
+            device_ports: Default::default(),
             midi_port: String::new(),
             dmx_port: String::new(),
             auto_live: false,
@@ -82,6 +92,30 @@ impl Default for Settings {
             web_port: crate::web::DEFAULT_PORT,
             web_code: crate::web::new_code(),
         }
+    }
+}
+
+impl Settings {
+    /// The ports remembered for `computer` (those of an older file if it has none).
+    pub fn ports_on(&self, computer: &str) -> DevicePorts {
+        self.device_ports.get(computer).cloned().unwrap_or_else(|| DevicePorts { midi: self.midi_port.clone(), dmx: self.dmx_port.clone() })
+    }
+    /// The ports remembered for this computer.
+    pub fn ports(&self) -> DevicePorts {
+        self.ports_on(computer_name())
+    }
+    pub fn set_ports_on(&mut self, computer: &str, f: impl FnOnce(&mut DevicePorts)) {
+        let mut p = self.ports_on(computer);
+        f(&mut p);
+        self.device_ports.insert(computer.to_string(), p);
+    }
+    /// Remember the MIDI input used on this computer.
+    pub fn set_midi_port(&mut self, port: String) {
+        self.set_ports_on(computer_name(), |p| p.midi = port);
+    }
+    /// Remember the DMX interface used on this computer.
+    pub fn set_dmx_port(&mut self, port: String) {
+        self.set_ports_on(computer_name(), |p| p.dmx = port);
     }
 }
 

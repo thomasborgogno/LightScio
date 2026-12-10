@@ -73,7 +73,6 @@ impl Transport {
 
 pub struct DmxConfig {
     pub port: Option<String>,
-    pub protocol: DmxProtocol,
     pub fps: u32,
 }
 
@@ -116,7 +115,6 @@ pub type SharedHandle = Arc<Mutex<Shared>>;
 
 impl Shared {
     pub fn new(project: Project) -> SharedHandle {
-        let protocol = project.settings.dmx_protocol;
         let fps = project.settings.dmx_fps;
         let master = project.settings.master;
         Arc::new(Mutex::new(Shared {
@@ -128,7 +126,7 @@ impl Shared {
             play_seen: (false, 0),
             identify: None,
             universe: [0; 512],
-            dmx: DmxConfig { port: None, protocol, fps },
+            dmx: DmxConfig { port: None, fps },
             dmx_status: "Uscita DMX non collegata".into(),
             dmx_frames: 0,
             midi_log: VecDeque::new(),

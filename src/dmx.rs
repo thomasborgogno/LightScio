@@ -1,11 +1,10 @@
 //! DMX output thread: renders the show at a fixed rate and sends it to a
-//! USB-DMX interface (FTDI "Open DMX" style dongles or Enttec Pro compatible).
+//! USB-DMX interface (FTDI "Open DMX" style: serial break + 250 kbaud).
 //! Rendering happens here, not in the window, so the show keeps running
 //! even when the window is minimized.
 
 use crate::engine;
 use crate::live::SharedHandle;
-use crate::model::DmxProtocol;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -36,12 +35,8 @@ pub fn ports() -> Vec<PortInfo> {
     }
 }
 
-fn open(name: &str, proto: DmxProtocol) -> Result<Box<dyn serialport::SerialPort>, String> {
-    let baud = match proto {
-        DmxProtocol::OpenDmx => 250_000,
-        DmxProtocol::EnttecPro => 57_600,
-    };
-    serialport::new(name, baud)
+fn open(name: &str) -> Result<Box<dyn serialport::SerialPort>, String> {
+    serialport::new(name, 250_000)
         .data_bits(serialport::DataBits::Eight)
         .stop_bits(serialport::StopBits::Two)
         .parity(serialport::Parity::None)
@@ -51,27 +46,15 @@ fn open(name: &str, proto: DmxProtocol) -> Result<Box<dyn serialport::SerialPort
         .map_err(|e| format!("Impossibile aprire {name}: {e}"))
 }
 
-fn send(port: &mut Box<dyn serialport::SerialPort>, proto: DmxProtocol, uni: &[u8; 512]) -> Result<(), String> {
-    match proto {
-        DmxProtocol::OpenDmx => {
-            port.set_break().map_err(|e| e.to_string())?;
-            std::thread::sleep(Duration::from_micros(150));
-            port.clear_break().map_err(|e| e.to_string())?;
-            std::thread::sleep(Duration::from_micros(20));
-            let mut frame = Vec::with_capacity(513);
-            frame.push(0u8);
-            frame.extend_from_slice(uni);
-            port.write_all(&frame).map_err(|e| e.to_string())?;
-        }
-        DmxProtocol::EnttecPro => {
-            let len = 513u16;
-            let mut frame = Vec::with_capacity(518);
-            frame.extend([0x7E, 6, (len & 0xFF) as u8, (len >> 8) as u8, 0]);
-            frame.extend_from_slice(uni);
-            frame.push(0xE7);
-            port.write_all(&frame).map_err(|e| e.to_string())?;
-        }
-    }
+fn send(port: &mut Box<dyn serialport::SerialPort>, uni: &[u8; 512]) -> Result<(), String> {
+    port.set_break().map_err(|e| e.to_string())?;
+    std::thread::sleep(Duration::from_micros(150));
+    port.clear_break().map_err(|e| e.to_string())?;
+    std::thread::sleep(Duration::from_micros(20));
+    let mut frame = Vec::with_capacity(513);
+    frame.push(0u8);
+    frame.extend_from_slice(uni);
+    port.write_all(&frame).map_err(|e| e.to_string())?;
     port.flush().map_err(|e| e.to_string())
 }
 
@@ -80,11 +63,11 @@ pub fn spawn(shared: SharedHandle) {
         .name("dmx-output".into())
         .spawn(move || {
             let catalog = crate::catalog::builtin();
-            let mut port: Option<(String, DmxProtocol, Box<dyn serialport::SerialPort>)> = None;
+            let mut port: Option<(String, Box<dyn serialport::SerialPort>)> = None;
             let mut retry_at = Instant::now();
             loop {
                 let frame_start = Instant::now();
-                let (project, t, song_idx, (blackout, master, front), identify, want, proto, fps, test, manual, aims) = {
+                let (project, t, song_idx, (blackout, master, front), identify, want, fps, test, manual, aims) = {
                     let mut s = crate::live::lock(&shared);
                     let (bo, fr) = s.out_levels();
                     let ident = match &s.identify {
@@ -102,7 +85,6 @@ pub fn spawn(shared: SharedHandle) {
                         engine::out_mix(s.master, bo, fr),
                         ident,
                         s.dmx.port.clone(),
-                        s.dmx.protocol,
                         s.dmx.fps.clamp(10, 44),
                         s.test_channels.clone(),
                         s.manual.clone(),
@@ -148,7 +130,7 @@ pub fn spawn(shared: SharedHandle) {
                         port = None;
                         status = Some("Uscita DMX non collegata".into());
                     }
-                    (Some(w), Some((n, p, _))) if w != n || *p != proto => {
+                    (Some(w), Some((n, _))) if w != n => {
                         port = None;
                     }
                     _ => {}
@@ -156,10 +138,10 @@ pub fn spawn(shared: SharedHandle) {
                 if port.is_none() {
                     if let Some(w) = &want {
                         if Instant::now() >= retry_at {
-                            match open(w, proto) {
+                            match open(w) {
                                 Ok(p) => {
-                                    status = Some(format!("Collegato a {w} ({})", proto.label()));
-                                    port = Some((w.clone(), proto, p));
+                                    status = Some(format!("Collegato a {w}"));
+                                    port = Some((w.clone(), p));
                                 }
                                 Err(e) => {
                                     status = Some(e);
@@ -170,8 +152,8 @@ pub fn spawn(shared: SharedHandle) {
                     }
                 }
                 let mut sent = false;
-                if let Some((n, pr, p)) = port.as_mut() {
-                    match send(p, *pr, &uni) {
+                if let Some((n, p)) = port.as_mut() {
+                    match send(p, &uni) {
                         Ok(()) => sent = true,
                         Err(e) => {
                             status = Some(format!("Errore su {n}: {e}"));

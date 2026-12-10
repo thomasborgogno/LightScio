@@ -818,7 +818,6 @@ impl App {
             }
             s.project = Arc::new(self.project.clone());
             s.master = self.project.settings.master;
-            s.dmx.protocol = self.project.settings.dmx_protocol;
             s.dmx.fps = self.project.settings.dmx_fps;
         }
         self.last_push = Instant::now();

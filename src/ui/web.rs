@@ -36,7 +36,7 @@ impl App {
         // a screenshot never opens the network, unless LUCI_WEB asks for it (automated checks)
         let want = self.project.settings.web_remote && (self.screenshot.is_none() || std::env::var_os("LUCI_WEB").is_some());
         let port = self.project.settings.web_port;
-        if !want || self.web_server.as_ref().is_some_and(|s| s.port != port) {
+        if !want || self.web_server.as_ref().is_some_and(|s| s.requested != port) {
             self.web_server = None;
             if self.calib.as_ref().is_some_and(|c| c.from_web) {
                 self.calib_cancel();
@@ -97,7 +97,7 @@ impl App {
                 self.midi_choice = p.clone();
                 self.midi.connect(&p, self.shared.clone());
                 if self.midi.conn.is_some() {
-                    self.project.settings.midi_port = p;
+                    self.project.settings.set_midi_port(p);
                     self.midi_user_off = false;
                 } else {
                     let e = t(&self.midi.error);
@@ -116,9 +116,8 @@ impl App {
                 self.midi_ports = crate::midi::MidiIn::ports();
                 self.dmx_ports = crate::dmx::ports();
             }
-            WebCmd::DmxConnect { port, protocol } => {
-                self.project.settings.dmx_protocol = protocol;
-                self.project.settings.dmx_port = port.clone();
+            WebCmd::DmxConnect(port) => {
+                self.project.settings.set_dmx_port(port.clone());
                 self.dmx_choice = port.clone();
                 self.push_project();
                 crate::live::lock(&self.shared).dmx.port = Some(port);
@@ -225,7 +224,59 @@ impl App {
                 self.follow_rig_moves();
                 self.push_project();
             }
+            WebCmd::ReplaceProject(p) => {
+                if self.web_can_edit() {
+                    self.web_replace_project(*p);
+                }
+            }
         }
+    }
+
+    /// The project sent from the page takes the place of the open one and is saved over its
+    /// file. What belongs to this computer stays: its MIDI / DMX ports, the web app being on
+    /// (the page would lose LightSciò) and the audio files found here.
+    fn web_replace_project(&mut self, mut p: Project) {
+        let old = &self.project;
+        let here = computer_name();
+        for (k, v) in &old.settings.device_ports {
+            if k == here {
+                p.settings.device_ports.insert(k.clone(), v.clone());
+            } else {
+                p.settings.device_ports.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        if !p.settings.device_ports.contains_key(here) {
+            let ports = old.settings.ports();
+            if !ports.midi.is_empty() || !ports.dmx.is_empty() {
+                p.settings.device_ports.insert(here.to_string(), ports);
+            }
+        }
+        p.settings.web_remote = true;
+        p.settings.web_port = old.settings.web_port;
+        crate::relink::relink_from(&mut p.songs, &old.songs);
+        let path = match self.path.clone() {
+            Some(path) => path,
+            None => match new_project_path(None, &p.name) {
+                Ok(path) => path,
+                Err(e) => return self.web_say(e, true),
+            },
+        };
+        let name = p.name.clone();
+        self.reset_session();
+        self.project = p;
+        self.push_project();
+        match self.write_project(path) {
+            Ok(()) => {
+                self.status = t(&format!("Progetto sostituito dalla web app: «{}»", name));
+                self.web_say(t(&format!("Progetto sostituito: «{}»", name)), false);
+            }
+            Err(e) => {
+                // open but not saved (it counts as changed): the old file is still there
+                self.status = e.clone();
+                self.web_say(e, true);
+            }
+        }
+        self.enter_auto_live();
     }
 
     /// Positions and fixtures are not changed while the show plays.
@@ -322,13 +373,13 @@ impl App {
             .map(|p| json!({"id": p.id, "name": p.name, "aims": p.aims.iter().map(|a| json!({"fixture": a.fixture, "pan": a.pan, "tilt": a.tilt, "target": a.target})).collect::<Vec<_>>()}))
             .collect();
         let st = &self.project.stage;
-        let protocols: Vec<Value> = [DmxProtocol::OpenDmx, DmxProtocol::EnttecPro].iter().map(|p| json!({"id": p, "label": p.label()})).collect();
         json!({
             "lang": if crate::i18n::is_english() { "en" } else { "it" },
             "project": self.project.name,
             "file": self.path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()),
             "unsaved": self.web_dirty.0,
             "can_save": self.path.is_some(),
+            "computer": computer_name(),
             "new_name": t(&format!("{} (copia)", self.project.name)),
             "midi": {
                 "connected": self.midi.conn.is_some(),
@@ -341,8 +392,6 @@ impl App {
             "dmx": {
                 "ports": self.dmx_ports.iter().map(|p| json!({"name": p.name, "desc": p.desc})).collect::<Vec<_>>(),
                 "choice": self.dmx_choice,
-                "protocol": self.project.settings.dmx_protocol,
-                "protocols": protocols,
             },
             "songs": songs,
             "lights": lights,
@@ -385,8 +434,16 @@ impl App {
             ui.label(RichText::new(e).color(Color32::from_rgb(255, 140, 80)));
             return;
         }
-        if self.web_server.is_none() {
-            return;
+        let Some(server) = &self.web_server else { return };
+        if server.port != server.requested {
+            ui.label(
+                RichText::new(t(&format!(
+                    "La porta {} è occupata o riservata da Windows: uso la {}. Se vuoi un indirizzo fisso scegli un'altra porta (ad es. 9000).",
+                    server.requested, server.port
+                )))
+                .size(11.0)
+                .color(Color32::from_rgb(255, 170, 90)),
+            );
         }
         ui.label(ts("Apri dal browser di un telefono o tablet sulla stessa rete:"));
         let url = self.web_url.clone();

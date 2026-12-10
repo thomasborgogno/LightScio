@@ -65,7 +65,7 @@ The listening channel is configurable (default 16, or "all"). The exported `.mid
 
 In the Live tab, under *Avvio automatico*:
 
-- The project remembers the last MIDI input port, the MIDI channel and the DMX interface (saved with the show).
+- The project remembers the last MIDI input port and DMX interface **for each computer** (by computer name), and the MIDI channel (saved with the show). The same show prepared at home and opened on the rack computer uses the ports chosen on the rack computer; a computer that has none yet uses those of a file from an older version, if any.
 - **Go to Live and connect by itself:** when the show is opened, LightSciò switches to Live. It connects the MIDI input and the DMX interface as soon as they are plugged in, and reconnects them if they are unplugged and plugged back. If the remembered MIDI port is missing it can use the first one available.
 - **Start with this show when the computer starts:** on Windows it adds an entry to the user's startup programs; on macOS it adds a login agent (`~/Library/LaunchAgents`).
 
@@ -78,20 +78,20 @@ So that the rack computer can stay where it is, the Live tab can turn on a small
 The page is made for phones and adapts to tablets. It never edits songs and scenes. A device sees only the **Live**; in the menu (☰, top left) the **Modalità admin** switch asks for the admin code (set next to the port in the Live tab and saved with the project: six random digits in a new project, and in a project from an older version, which then counts as changed until it is saved; empty = no code) and then shows the other pages on that device, until the switch is turned off (no code needed). The code is checked by LightSciò, not by the page; the network itself is trusted, so the commands are not checked further. In admin mode:
 
 - **Live** (every device): on air / stopped, song, scene, part and time, whether MIDI arrives; **💡 Accendi frontali / Spegni frontali** (the lights of the *Wash frontale* group in white over the show, to light whoever talks between songs; turning them on ends the blackout; also in the Live tab of the computer), a big **blackout** button and the **master intensity**. Blackout and front lights come and go in 0.5 s, whatever turns them on (also the MIDI blackout note). While the show plays with the blackout on, a red band blinks at the top of every page (with a button that ends the blackout). A song that starts playing ends the blackout by itself (by MIDI, from the computer or from the test without player); the same song going on after a pause leaves it on.
-- **Connections:** MIDI input port and channel, DMX interface type and port, with their state (normally already connected by the automatic start).
+- **Connections:** MIDI input port and channel, DMX interface port, with their state (normally already connected by the automatic start).
 - **Lights:** the list of the fixtures by DMX start address and name, with an *Identify* button that lights one fixture alone for a few seconds; the caret (or the name) shows the details (start → end, model, mode, number of channels, group, mounting); and **🧭 Trova orientamento…** for the moving heads, answered from the phone in front of the stage.
 - **Stage** (only while the show is stopped; editing closes if it starts): what changes from a concert to the next.
   - **Moving-head positions:** pick a saved position and its heads light up where it points; move all of them or some, with a pad (left / right seen from the audience, towards the back / the audience) in steps of 5°, 1° or 0.25° (hold to repeat). *Annulla le modifiche* puts the position back as it was when opened. Positions are created, renamed and deleted on the computer.
   - **Fixtures on stage, seen from above:** drag a fixture, or set right/left, depth and height in meters. With a group chosen next to the fixture, dragging, − / + and the values move the whole group together. The positions of the moved heads point again at the same places on stage; the plan shows where the selected head points in each position.
 - **Saving:** after the orientation, after editing a position, or with the **💾 Salva** button in the header when there are unsaved changes, you choose: **Salva** (into the open project, the usual save), **Salva una copia…** (a new file next to it, which then is the open project), or *Non ora* (valid until LightSciò is closed).
 - **Menu → 🧪 Prova senza player** (a page of its own): select a song, start from a scene or from the beginning, stop, with the same MIDI messages the player would send.
+- **Menu → 📤 Sostituisci il progetto…**: send a `.luci` file from the phone or laptop (e.g. the show updated at home) to take the place of the open project, which is overwritten on disk (a project not yet saved goes to a new file in the home folder). The page shows the name, songs and fixtures of the file, asks for the admin code again and then for a last confirmation; it is refused while the show plays. The MIDI/DMX ports of the rack computer, the web app being on (and its port) and the audio files already found on that computer (same file name) are kept.
 
 There is no password for the Live: anyone on the same network can open the page. On Windows, allow access to private networks the first time the firewall asks.
 
 ## DMX output
 
-- **Open DMX / FTDI** style USB dongles (the common low-cost ones), using serial break + 250 kbaud.
-- **Enttec DMX USB Pro–compatible** interfaces.
+- **Open DMX / FTDI** style USB interfaces, using serial break + 250 kbaud.
 - One universe (512 channels), 10–44 Hz refresh. A universe monitor and a test mode are included.
 - The show is rendered in a background thread, so it keeps running when the window is minimised.
 

@@ -345,3 +345,22 @@ fn a_placed_copy_leaves_the_show_around_it_as_it_was() {
     let times: Vec<f64> = s.cues.iter().map(|c| c.time).collect();
     assert_eq!(times, vec![0.0, 4.0, 10.0, 20.0, 23.0, 40.0]);
 }
+
+#[test]
+fn the_ports_are_remembered_for_each_computer() {
+    // a file of an older version: one MIDI / DMX port, used by every computer without its own
+    let old = r#"{"midi_port":"Player MIDI","dmx_port":"COM3","dmx_protocol":"EnttecPro"}"#;
+    let mut s: Settings = serde_json::from_str(old).unwrap();
+    assert_eq!(s.ports_on("CASA"), DevicePorts { midi: "Player MIDI".into(), dmx: "COM3".into() });
+    // the rack chooses its own: home keeps the old ones
+    s.set_ports_on("RACK", |p| p.dmx = "COM7".into());
+    assert_eq!(s.ports_on("RACK"), DevicePorts { midi: "Player MIDI".into(), dmx: "COM7".into() });
+    s.set_ports_on("CASA", |p| p.midi = "IAC".into());
+    // saved and opened again: each computer finds its own, the old single ports are gone
+    let text = serde_json::to_string(&s).unwrap();
+    assert!(!text.contains("\"midi_port\"") && !text.contains("dmx_protocol"), "{text}");
+    let back: Settings = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.ports_on("RACK").dmx, "COM7");
+    assert_eq!(back.ports_on("CASA"), DevicePorts { midi: "IAC".into(), dmx: "COM3".into() });
+    assert_eq!(back.ports_on("ALTRO"), DevicePorts::default());
+}

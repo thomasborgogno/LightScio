@@ -53,6 +53,7 @@ label.field { display: grid; gap: 4px; font-size: 13px; color: var(--dim); }
 #blackout.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 #frontOn, #frontOff { min-height: 60px; font-size: 17px; }
 #frontOn.on { background: #fff; color: #111; border-color: #fff; }
+input[type=file] { font: inherit; color: var(--text); width: 100%; }
 input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
 .big-val { font: 700 20px ui-monospace, Menlo, monospace; min-width: 64px; text-align: right; }
 .light { display: grid; grid-template-columns: 56px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -111,7 +112,7 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
 .switch { display: flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 600; }
 .switch input { width: 46px; height: 26px; accent-color: var(--accent); }
 .menuitem { text-align: left; }
-#codeInput { font: 700 24px ui-monospace, Menlo, monospace; letter-spacing: .3em; text-align: center; width: 100%; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; min-height: 52px; }
+#codeInput, #replaceCode { font: 700 24px ui-monospace, Menlo, monospace; letter-spacing: .3em; text-align: center; width: 100%; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; min-height: 52px; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 20; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; max-width: 92vw; display: none; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 #toast.err { border-color: var(--bad); color: #ffc4c4; }
 
@@ -177,7 +178,7 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
     <div class="card">
       <h2 data-t>Uscita DMX</h2>
       <div class="row"><span class="dot" id="dmxDot2"></span><span class="grow" id="dmxStatus"></span></div>
-      <label class="field"><span data-t>Tipo interfaccia</span><select id="dmxProto"></select></label>
+      <div class="muted" data-t>Interfaccia USB-DMX Open DMX / FTDI</div>
       <label class="field"><span data-t>Porta</span>
         <div class="row"><select class="grow" id="dmxPort"></select><button class="icon" data-cmd="refresh_ports" title="⟳">⟳</button></div></label>
       <div class="row"><button class="primary grow" id="dmxGo"></button></div>
@@ -256,6 +257,7 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
   <label class="switch"><input type="checkbox" id="adminFlag"><span data-t>Modalità admin</span></label>
   <div class="muted" id="adminText"></div>
   <button class="menuitem admin-only" id="menuTest" data-t>🧪 Prova senza player</button>
+  <button class="menuitem admin-only" id="menuReplace" data-t>📤 Sostituisci il progetto…</button>
   <button class="menuitem" id="menuClose" data-t>Chiudi</button>
 </div></div>
 
@@ -265,6 +267,16 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
   <div class="muted" data-t>Scrivi il codice per vedere collegamenti, fari, palco e la prova senza player su questo dispositivo.</div>
   <input id="codeInput" type="password" inputmode="numeric" autocomplete="off" maxlength="32">
   <div class="row"><button class="grow" id="codeCancel" data-t>Annulla</button><button class="grow primary" id="codeGo" data-t>Attiva</button></div>
+</div></div>
+
+<!-- replace the open project with a file of this device -->
+<div class="overlay" id="replaceSheet"><div class="sheet">
+  <h3 data-t>Sostituisci il progetto</h3>
+  <div class="warnbox" id="replaceWarn"></div>
+  <label class="field"><span data-t>File del progetto (.luci)</span><input type="file" id="replaceFile" accept=".luci,.json"></label>
+  <div class="muted" id="replaceInfo"></div>
+  <label class="field"><span data-t>Codice admin, per confermare</span><input id="replaceCode" type="password" inputmode="numeric" autocomplete="off" maxlength="32"></label>
+  <div class="row"><button class="grow" id="replaceCancel" data-t>Annulla</button><button class="grow primary" id="replaceGo" data-t>Sostituisci</button></div>
 </div></div>
 
 <!-- choose the heads to orient -->
@@ -332,7 +344,7 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
 const EN = {
   "Collegamento con LightSciò perso: riprovo…": "Connection to LightSciò lost: retrying…",
   "Intensità generale": "Master intensity", "Ingresso MIDI": "MIDI input", "Uscita DMX": "DMX output", "Porta": "Port",
-  "Canale MIDI": "MIDI channel", "Tipo interfaccia": "Interface type", "Indirizzi da impostare sui fari": "Addresses to set on the fixtures",
+  "Canale MIDI": "MIDI channel", "Interfaccia USB-DMX Open DMX / FTDI": "Open DMX / FTDI USB-DMX interface", "Indirizzi da impostare sui fari": "Addresses to set on the fixtures",
   "Orientamento teste mobili": "Moving-head orientation",
   "Se lo show punta di lato (ad es. teste montate col display verso il pubblico), le teste si accendono in due posizioni e tu dici dove puntano.": "If the show points sideways (e.g. heads mounted with the display towards the audience), the heads light up in two positions and you say where they point.",
   "🧭 Trova orientamento…": "🧭 Find orientation…", "Prova senza player": "Test without player",
@@ -383,6 +395,15 @@ const EN = {
   "Salvare le modifiche?": "Save the changes?", "Lo show usa già le modifiche. Come vuoi tenerle?": "The show already uses the changes. How do you want to keep them?",
   "Salva una copia…": "Save a copy…", "Nome della copia": "Name of the copy", "Salva la copia": "Save the copy", "Non ora": "Not now",
   "La copia va nella stessa cartella e da qui in poi lavori su quella.": "The copy goes in the same folder and from now on you work on it.",
+  "Interfaccia USB-DMX Open DMX / FTDI": "Open DMX / FTDI USB-DMX interface",
+  "📤 Sostituisci il progetto…": "📤 Replace the project…", "Sostituisci il progetto": "Replace the project",
+  "File del progetto (.luci)": "Project file (.luci)", "Codice admin, per confermare": "Admin code, to confirm", "Sostituisci": "Replace",
+  "Il file scelto prende il posto del progetto aperto su LightSciò e sovrascrive «{}». Le modifiche non salvate vanno perse. Restano le porte MIDI e DMX di questo computer ({}).": "The chosen file takes the place of the project open in LightSciò and overwrites “{}”. Unsaved changes are lost. The MIDI and DMX ports of this computer ({}) stay.",
+  "Il file scelto prende il posto del progetto aperto su LightSciò e viene salvato sul computer. Restano le porte MIDI e DMX di questo computer ({}).": "The chosen file takes the place of the project open in LightSciò and is saved on the computer. The MIDI and DMX ports of this computer ({}) stay.",
+  "«{}»: {} brani, {} fari": "“{}”: {} songs, {} fixtures", "Non è un file di progetto di LightSciò": "Not a LightSciò project file",
+  "Scegli il file del progetto": "Choose the project file", "Invio del progetto…": "Sending the project…",
+  "Sostituire «{}» con «{}»? Il progetto aperto viene sovrascritto e non si può tornare indietro.": "Replace “{}” with “{}”? The open project is overwritten and this cannot be undone.",
+  "Ferma lo show prima di sostituire il progetto": "Stop the show before replacing the project",
 };
 let lang = "it";
 const T = (s, ...a) => { let r = (lang === "en" && EN[s]) || s; for (const x of a) r = r.replace("{}", x); return r; };
@@ -456,7 +477,6 @@ function render() {
   $("midiGo").disabled = !M.connected && !(M.ports || []).length;
   // DMX
   $("dmxStatus").textContent = L.dmx_status || "";
-  fill($("dmxProto"), (D.protocols || []).map(p => [p.id, p.label]), D.protocol);
   fill($("dmxPort"), (D.ports || []).map(p => [p.name, (p.name + " " + (p.desc || "")).trim()]), L.dmx_port || D.choice);
   $("dmxGo").textContent = L.dmx_on ? T("Scollega") : T("▶ Collega");
   $("dmxGo").className = L.dmx_on ? "grow" : "primary grow";
@@ -692,6 +712,42 @@ async function tryCode() {
 $("codeGo").onclick = tryCode;
 $("codeInput").onkeydown = e => { if (e.key === "Enter") tryCode(); };
 $("codeCancel").onclick = () => $("codeSheet").classList.remove("on");
+// replace the project with a file of this device: a summary, the code and a last question
+let replaceText = null, replaceName = "";
+$("menuReplace").onclick = () => {
+  openMenu(false);
+  replaceText = null; replaceName = "";
+  $("replaceFile").value = ""; $("replaceCode").value = ""; $("replaceInfo").textContent = "";
+  $("replaceWarn").textContent = S && S.file ? T("Il file scelto prende il posto del progetto aperto su LightSciò e sovrascrive «{}». Le modifiche non salvate vanno perse. Restano le porte MIDI e DMX di questo computer ({}).", S.file, S.computer || "?")
+    : T("Il file scelto prende il posto del progetto aperto su LightSciò e viene salvato sul computer. Restano le porte MIDI e DMX di questo computer ({}).", (S && S.computer) || "?");
+  $("replaceGo").disabled = true;
+  $("replaceSheet").classList.add("on");
+};
+$("replaceCancel").onclick = () => $("replaceSheet").classList.remove("on");
+$("replaceFile").onchange = async e => {
+  const f = e.target.files[0];
+  replaceText = null; $("replaceGo").disabled = true; $("replaceInfo").textContent = "";
+  if (!f) return;
+  try {
+    const text = await f.text(), p = JSON.parse(text);
+    if (!p || typeof p !== "object" || !Array.isArray(p.songs) || !Array.isArray(p.fixtures)) throw 0;
+    replaceText = text; replaceName = p.name || f.name;
+    $("replaceInfo").textContent = T("«{}»: {} brani, {} fari", replaceName, p.songs.length, p.fixtures.length) + " · " + (f.size / 1024 / 1024).toFixed(1) + " MB";
+    $("replaceGo").disabled = false;
+  } catch (err) { $("replaceInfo").textContent = T("Non è un file di progetto di LightSciò"); }
+};
+$("replaceGo").onclick = async () => {
+  if (!replaceText) return toast(T("Scegli il file del progetto"), true);
+  if (!confirm(T("Sostituire «{}» con «{}»? Il progetto aperto viene sovrascritto e non si può tornare indietro.", (S && S.project) || "?", replaceName))) return;
+  $("replaceGo").disabled = true;
+  toast(T("Invio del progetto…"));
+  try {
+    const r = await fetch("/api/project", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Code": $("replaceCode").value.trim() }, body: replaceText });
+    if (!r.ok) { $("replaceGo").disabled = false; return toast((await r.json().catch(() => ({}))).error || "errore", true); }
+  } catch (err) { $("replaceGo").disabled = false; return toast(String(err), true); }
+  $("replaceSheet").classList.remove("on");
+  setTimeout(poll, 300);
+};
 // live
 $("blackout").onclick = () => cmd({ cmd: "blackout", on: !(S && S.live && S.live.blackout) });
 $("boOff").onclick = () => cmd({ cmd: "blackout", on: false });
@@ -705,7 +761,7 @@ $("master").oninput = e => {
 $("master").onchange = e => { cmd({ cmd: "master", value: e.target.value / 100 }); setTimeout(() => dragging = false, 400); };
 // connections
 document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => cmd({ cmd: b.dataset.cmd }));
-for (const id of ["midiPort", "dmxPort", "dmxProto"]) $(id).onchange = () => $(id).dataset.user = "1";
+for (const id of ["midiPort", "dmxPort"]) $(id).onchange = () => $(id).dataset.user = "1";
 $("midiChannel").onchange = e => cmd({ cmd: "midi_channel", channel: Number(e.target.value) });
 $("midiGo").onclick = () => {
   if (S.midi.connected) cmd({ cmd: "midi_disconnect" });
@@ -713,7 +769,7 @@ $("midiGo").onclick = () => {
 };
 $("dmxGo").onclick = () => {
   if (S.live.dmx_on) cmd({ cmd: "dmx_disconnect" });
-  else { cmd({ cmd: "dmx_connect", port: $("dmxPort").value, protocol: $("dmxProto").value }); $("dmxPort").dataset.user = ""; $("dmxProto").dataset.user = ""; }
+  else { cmd({ cmd: "dmx_connect", port: $("dmxPort").value }); $("dmxPort").dataset.user = ""; }
 };
 // lights
 $("filter").oninput = renderLights;
