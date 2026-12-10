@@ -134,7 +134,10 @@ Movimento ||| Movement
 Ampiezza ||| Size
 Ciclo ||| Cycle
 ⇋ Specchia sinistra / destra ||| ⇋ Mirror left / right
-Le teste a sinistra del palco fanno lo stesso movimento ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra) ||| Heads on the left of the stage do the same movement mirrored (e.g. a circle to the left while the right side goes right)
+Le teste a sinistra del palco fanno lo stesso movimento (e lo stesso pan) ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra) ||| Heads on the left of the stage do the same movement (and the same pan) mirrored (e.g. a circle to the left while the right side goes right)
+Tilt ||| Tilt
+Direzione delle teste sul palco: 0° = verso il pubblico, ±90° = di lato, ±180° = verso il fondo ||| Direction of the heads on stage: 0° = towards the audience, ±90° = sideways, ±180° = towards the back
+0° = fascio orizzontale verso il pubblico, 90° = verticale, oltre 90° verso il fondo; sotto 0° verso terra davanti (fin dove arrivano le teste del gruppo). Per le teste appese 90° = in giù. ||| 0° = level beam towards the audience, 90° = vertical, over 90° towards the back; below 0° down towards the front (as far as the group's heads reach). For hanging heads 90° = straight down.
 Inclinazione ||| Tilt
 Sfasamento ||| Phase spread
 Strobo ||| Strobe

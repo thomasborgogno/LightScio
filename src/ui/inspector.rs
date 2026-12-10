@@ -49,6 +49,16 @@ struct GroupRow {
     wheel: Vec<[u8; 3]>,
     /// Some of its lights have a prism (and it can turn).
     prism: (bool, bool),
+    /// Range of the scene's tilt as the editor shows it (0 = level towards the audience,
+    /// 90 = vertical): from the lowest its heads reach towards the audience to backwards.
+    tilt_range: (f32, f32),
+}
+
+/// Lowest and highest tilt of the scene editor (0 = level towards the audience, 90 = vertical,
+/// more = backwards) the moving heads among `defs` can reach: the widest of them.
+fn tilt_range(defs: &[&FixtureDef]) -> (f32, f32) {
+    let half = defs.iter().filter(|d| d.kind.is_moving()).map(|d| d.tilt_range * 0.5).fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h)))).unwrap_or(135.0);
+    ((90.0 - half).clamp(-90.0, 0.0), (90.0 + half).clamp(90.0, 140.0))
 }
 
 fn rate_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut f32, opts: &[(f32, &'static str)]) {
@@ -262,7 +272,7 @@ impl App {
                 let wheel = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb()).map(|d| d.color_wheel.iter().map(|s| s.color).collect::<Vec<_>>()).unwrap_or_default();
                 let defs: Vec<&FixtureDef> = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).collect();
                 let prism = (defs.iter().any(|d| d.has_prism()), defs.iter().any(|d| d.prism_rotates()));
-                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism }
+                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism, tilt_range: tilt_range(&defs) }
             })
             .collect();
         let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
@@ -436,7 +446,7 @@ impl App {
             }
             let dark = c.dark;
             let cue_time = c.time;
-            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism } in groups.iter().filter(|_| !dark) {
+            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism, tilt_range } in groups.iter().filter(|_| !dark) {
                 if *count == 0 && !show_all {
                     continue;
                 }
@@ -607,15 +617,29 @@ impl App {
                                 ui.label(ts("Ciclo"));
                                 rate_combo(ui, ("mrate", *g), &mut look.move_rate, &MOVE_RATES);
                             });
-                            ui.checkbox(&mut look.mirror, ts("⇋ Specchia sinistra / destra"))
-                                .on_hover_text(ts("Le teste a sinistra del palco fanno lo stesso movimento ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra)"));
                         }
-                        // with a position the tilt comes from it
+                        // with a position the pan and the tilt come from it
                         if look.position.is_none() {
                             ui.horizontal(|ui| {
-                                ui.label(ts("Inclinazione"));
-                                ui.add(egui::Slider::new(&mut look.tilt, -40.0..=85.0).suffix("°"));
+                                ui.label(ts("Pan"));
+                                ui.add(egui::Slider::new(&mut look.pan, -180.0..=180.0).suffix("°").clamping(egui::SliderClamping::Edits))
+                                    .on_hover_text(ts("Direzione delle teste sul palco: 0° = verso il pubblico, ±90° = di lato, ±180° = verso il fondo"));
                             });
+                            ui.horizontal(|ui| {
+                                ui.label(ts("Tilt"));
+                                // shown as 0 = level towards the audience, 90 = vertical, more = backwards
+                                let mut el = 90.0 - look.tilt;
+                                let r = ui
+                                    .add(egui::Slider::new(&mut el, tilt_range.0..=tilt_range.1).suffix("°").clamping(egui::SliderClamping::Edits))
+                                    .on_hover_text(ts("0° = fascio orizzontale verso il pubblico, 90° = verticale, oltre 90° verso il fondo; sotto 0° verso terra davanti (fin dove arrivano le teste del gruppo). Per le teste appese 90° = in giù."));
+                                if r.changed() {
+                                    look.tilt = 90.0 - el;
+                                }
+                            });
+                        }
+                        if look.movement != Movement::Still || (look.pan != 0.0 && look.position.is_none()) {
+                            ui.checkbox(&mut look.mirror, ts("⇋ Specchia sinistra / destra"))
+                                .on_hover_text(ts("Le teste a sinistra del palco fanno lo stesso movimento (e lo stesso pan) ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra)"));
                         }
                     }
                     ui.horizontal(|ui| {

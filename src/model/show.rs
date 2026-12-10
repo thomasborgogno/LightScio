@@ -133,8 +133,13 @@ pub struct GroupLook {
     pub move_size: f32,
     /// Beats per movement cycle.
     pub move_rate: f32,
-    /// Center tilt (degrees from vertical, + = towards audience).
+    /// Center tilt (degrees from vertical, + = towards audience). The scene editor shows
+    /// it as `90 - tilt` (0 = level towards the audience, 90 = vertical, more = backwards).
     pub tilt: f32,
+    /// Pan of the moving heads, a direction on stage (0 = towards the audience, see
+    /// `beam_vector`); mirrored on the left heads with `mirror`.
+    #[serde(skip_serializing_if = "is_zero_f32")]
+    pub pan: f32,
     /// Phase spread across fixtures 0..1.
     pub spread: f32,
     /// 0 = off, 1 = fastest strobe.
@@ -178,6 +183,7 @@ impl Default for GroupLook {
             move_size: 0.4,
             move_rate: 8.0,
             tilt: 35.0,
+            pan: 0.0,
             spread: 0.5,
             strobe: 0.0,
             mirror: false,

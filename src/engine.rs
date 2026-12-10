@@ -182,8 +182,11 @@ fn look_state(
         let w = (ph * std::f64::consts::TAU) as f32;
         let side = if nf > 1.0 { k as f32 / (nf as f32 - 1.0) * 2.0 - 1.0 } else { 0.0 };
         let k = kp;
-        // a saved position replaces the rest pan and the tilt of the look
-        let (bp, bt) = aim.map(|a| (a.pan, a.tilt)).unwrap_or((inst.aim_pan, look.tilt));
+        let left = inst.x < -0.05;
+        // the pan of the scene, mirrored on the left heads
+        let pan = if look.mirror && left { -look.pan } else { look.pan };
+        // a saved position replaces the pan and the tilt of the look
+        let (bp, bt) = aim.map(|a| (a.pan, a.tilt)).unwrap_or((pan, look.tilt));
         let (p, tl) = match look.movement {
             Movement::Still => (bp, bt),
             Movement::Circle => (bp + 40.0 * s * w.sin(), bt + 22.0 * s * w.cos()),
@@ -198,8 +201,7 @@ fn look_state(
             Movement::Crowd => (bp + side * 25.0 + 10.0 * s * w.sin(), if aim.is_some() { bt } else { 72.0 } + 8.0 * s * w.cos()),
             Movement::Fan => (bp + side * 50.0 * s.max(0.2), bt),
         };
-        let left = inst.x < -0.05;
-        st.pan = if look.mirror && left && !matches!(look.movement, Movement::Fan | Movement::Crowd) { bp - (p - bp) } else { p };
+        st.pan =if look.mirror && left && !matches!(look.movement, Movement::Fan | Movement::Crowd) { bp - (p - bp) } else { p };
         st.tilt = tl;
     }
     if let Some(d) = def {
@@ -1266,6 +1268,29 @@ mod tests {
         assert_eq!(tf2, 0, "the fine tilt stays still");
         let exact = t as f32 + tf as f32 / 256.0;
         assert!((t2 as f32 - exact).abs() <= 0.5, "the nearest step: {t2} for {exact}");
+    }
+
+    #[test]
+    fn the_scene_pan_points_the_heads_mirrored_on_the_left() {
+        let mut p = Project::default();
+        p.custom_defs.push(FixtureDef { id: "gobo-spot".into(), ..gobo_spot() });
+        for (id, x) in [(1, -2.0), (2, 2.0)] {
+            p.fixtures.push(FixtureInstance { id, def_id: "gobo-spot".into(), name: "s".into(), address: id as u16 * 20, x, group: 0, aim_pan: 15.0, ..Default::default() });
+        }
+        let cat = crate::catalog::builtin();
+        let mut s = Song::new("x", 0);
+        s.analysis = Some(Analysis { bpm: 120.0, beats_per_bar: 4, duration: 60.0, ..Default::default() });
+        let mut c = Cue::blank(0.0, "s");
+        c.fade = 0.0;
+        c.looks[0] = GroupLook { intensity: 1.0, movement: Movement::Still, ..GroupLook::default() };
+        s.cues = vec![c];
+        let pans = |s: &Song| render(&RenderInput { project: &p, catalog: &cat, song: Some(s), t: 1.0, blackout: false, identify: None, master: 1.0 }).iter().map(|x| x.pan).collect::<Vec<_>>();
+        // the rest pan does not count: the pan of the scene, 0 = towards the audience
+        assert_eq!(pans(&s), vec![0.0, 0.0]);
+        s.cues[0].looks[0].pan = 30.0;
+        assert_eq!(pans(&s), vec![30.0, 30.0]);
+        s.cues[0].looks[0].mirror = true;
+        assert_eq!(pans(&s), vec![-30.0, 30.0]);
     }
 
     #[test]
