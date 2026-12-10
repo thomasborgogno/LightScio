@@ -73,7 +73,7 @@ mod env_codec {
     pub fn decode<const BYTES: usize>(s: &str) -> Result<Vec<f32>, String> {
         let max = ((1u32 << (8 * BYTES)) - 1) as f32;
         let raw = super::base64::decode(s)?;
-        Ok(raw.chunks_exact(BYTES).map(|c| c.iter().fold(0u32, |a, b| a << 8 | *b as u32) as f32 / max).collect())
+        Ok(raw.as_chunks::<BYTES>().0.iter().map(|c| c.iter().fold(0u32, |a, b| a << 8 | *b as u32) as f32 / max).collect())
     }
 
     #[derive(Deserialize)]

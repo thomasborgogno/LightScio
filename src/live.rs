@@ -71,6 +71,15 @@ impl Transport {
     }
 }
 
+/// What the fixture lab sends: the values of one fixture from its DMX address, over
+/// everything else (and the other fixtures dark if `solo`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabOut {
+    pub address: u16,
+    pub values: Vec<u8>,
+    pub solo: bool,
+}
+
 pub struct DmxConfig {
     pub port: Option<String>,
     pub fps: u32,
@@ -109,6 +118,8 @@ pub struct Shared {
     pub pending_master: Option<f32>,
     /// Master intensity used by the output (the project value, or the last CC7).
     pub master: f32,
+    /// The fixture lab is open: it drives one fixture by itself.
+    pub lab: Option<LabOut>,
 }
 
 pub type SharedHandle = Arc<Mutex<Shared>>;
@@ -137,6 +148,7 @@ impl Shared {
             aim_preview: None,
             pending_master: None,
             master,
+            lab: None,
         }))
     }
     /// Blackout and front lights now (0..1 each), moving towards what is asked.

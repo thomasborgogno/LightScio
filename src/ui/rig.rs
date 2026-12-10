@@ -547,6 +547,7 @@ impl App {
         let mut duplicate = false;
         let mut identify = false;
         let mut show_info = None;
+        let mut open_lab = false;
         let mut new_model: Option<FixtureDef> = None;
         {
             let f = &mut self.project.fixtures[idx];
@@ -627,6 +628,15 @@ impl App {
                 if ui.add_enabled(def.is_some(), egui::Button::new(ts("ℹ Scheda"))).on_hover_text(ts("Dati del faro: dimensioni, peso, potenza, canali, ruote, link")).clicked() {
                     show_info = def.cloned();
                 }
+                let from_lib = def.is_some_and(|d| crate::ofl::path_of_id(&d.id).is_some_and(|p| p.is_file()));
+                if ui
+                    .add_enabled(from_lib, egui::Button::new(ts("🧪 Laboratorio")))
+                    .on_hover_text(ts("Mappa un faro che non c'è in libreria partendo da questo modello: provi i canali uno alla volta, segni colori e gobo ed esporti un nuovo file OFL"))
+                    .on_disabled_hover_text(ts("Solo per i modelli della libreria OFL o della libreria locale"))
+                    .clicked()
+                {
+                    open_lab = true;
+                }
                 if ui.button(ts("⧉ Duplica")).clicked() {
                     duplicate = true;
                 }
@@ -646,6 +656,9 @@ impl App {
         }
         if show_info.is_some() {
             self.info_def = show_info;
+        }
+        if open_lab {
+            self.open_lab(id);
         }
         if identify {
             if let Ok(mut s) = self.shared.lock() {

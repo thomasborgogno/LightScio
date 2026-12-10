@@ -18,6 +18,7 @@ pub mod rig;
 pub mod rig_io;
 pub mod show;
 pub mod inspector;
+pub mod lab;
 pub mod songs;
 pub mod stage;
 pub mod timeline;

@@ -1360,8 +1360,7 @@ mod tests {
 
     #[test]
     fn a_song_that_starts_ends_the_blackout() {
-        let mut p = Project::default();
-        p.songs = vec![Song::new("A", 1), Song::new("B", 2)];
+        let p = Project { songs: vec![Song::new("A", 1), Song::new("B", 2)], ..Project::default() };
         let shared = crate::live::Shared::new(p);
         let mut s = crate::live::lock(&shared);
         let now = std::time::Instant::now();

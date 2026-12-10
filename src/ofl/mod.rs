@@ -353,5 +353,31 @@ fn run(mode: Update, progress: &Arc<Mutex<f32>>, tx: &mpsc::Sender<Msg>) {
 mod convert;
 mod local;
 
-pub use convert::{load, load_report};
+pub use convert::{load, load_report, mode_channels, resolution};
+
+/// Number of DMX modes LightSciò can use in a fixture in OFL format (0 = not usable).
+pub fn usable_modes(fx: &Value) -> usize {
+    convert::convert(fx, "check", "", "check", "").0.len()
+}
+
+/// The gobo images of the installed library: (resource, name), by name.
+pub fn gobo_list() -> Vec<(String, String)> {
+    let Some(dir) = lib_dir().map(|l| gobos_dir(&l)) else { return vec![] };
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension()? != "json" {
+                return None;
+            }
+            let key = p.file_stem()?.to_string_lossy().to_string();
+            let name = read_json(&p).and_then(|v| v.get("name").and_then(|x| x.as_str()).map(str::to_string)).unwrap_or_else(|| key.clone());
+            Some((format!("gobos/{key}"), name))
+        })
+        .collect();
+    out.sort_by_key(|g| g.1.to_lowercase());
+    out
+}
 pub use local::*;

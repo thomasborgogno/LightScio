@@ -73,7 +73,7 @@ impl Cap<'_> {
 }
 
 /// Number of bytes of the DMX values written in the channel ("8bit" = 1).
-fn resolution(c: &Value) -> u32 {
+pub fn resolution(c: &Value) -> u32 {
     match s(c, "dmxValueResolution") {
         "8bit" => 1,
         "16bit" => 2,
@@ -269,7 +269,7 @@ fn channel_table<'a>(fx: &'a Value) -> (HashMap<String, Src<'a>>, HashMap<String
 }
 
 /// Channel names of a mode, with the matrix inserts expanded (None = unused channel).
-fn mode_channels(fx: &Value, mode: &Value) -> Vec<Option<String>> {
+pub fn mode_channels(fx: &Value, mode: &Value) -> Vec<Option<String>> {
     let matrix = fx.get("matrix").cloned().unwrap_or(Value::Null);
     let mut out = vec![];
     for c in mode.get("channels").and_then(|a| a.as_array()).into_iter().flatten() {

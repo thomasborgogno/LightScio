@@ -67,7 +67,7 @@ pub fn spawn(shared: SharedHandle) {
             let mut retry_at = Instant::now();
             loop {
                 let frame_start = Instant::now();
-                let (project, t, song_idx, (blackout, master, front), identify, want, fps, test, manual, aims) = {
+                let (project, t, song_idx, (blackout, master, front), identify, want, fps, test, manual, aims, lab) = {
                     let mut s = crate::live::lock(&shared);
                     let (bo, fr) = s.out_levels();
                     let ident = match &s.identify {
@@ -89,6 +89,7 @@ pub fn spawn(shared: SharedHandle) {
                         s.test_channels.clone(),
                         s.manual.clone(),
                         s.aim_preview.clone(),
+                        s.lab.clone(),
                     )
                 };
                 let song = project.songs.get(song_idx);
@@ -119,6 +120,18 @@ pub fn spawn(shared: SharedHandle) {
                     for (c, v) in test {
                         if c < 512 {
                             uni[c] = v;
+                        }
+                    }
+                }
+                // the fixture lab wins over everything
+                if let Some(lab) = lab {
+                    if lab.solo {
+                        uni = [0; 512];
+                    }
+                    for (i, v) in lab.values.iter().enumerate() {
+                        let a = lab.address as usize + i;
+                        if (1..=512).contains(&a) {
+                            uni[a - 1] = *v;
                         }
                     }
                 }

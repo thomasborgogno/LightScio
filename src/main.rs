@@ -13,6 +13,7 @@ mod files;
 mod gobo;
 mod i18n;
 mod jobs;
+mod lab;
 mod live;
 mod midi;
 mod model;

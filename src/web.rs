@@ -491,8 +491,7 @@ mod tests {
         assert!(post(port, &format!(r#"{{"cmd":"admin","code":"{wrong}"}}"#)).starts_with("HTTP/1.1 400"));
         // a new project file: with the code, and not while the show plays
         web_lock(&web).cmds.clear();
-        let mut other = Project::default();
-        other.name = "Aggiornato".into();
+        let other = Project { name: "Aggiornato".into(), ..Project::default() };
         let file = serde_json::to_string(&other).unwrap();
         let upload = |code: &str| {
             http(port, &format!("POST /api/project HTTP/1.1\r\nHost: x\r\nX-Admin-Code: {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{file}", file.len()))

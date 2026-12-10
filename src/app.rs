@@ -106,6 +106,10 @@ pub struct App {
     pub edit_def: Option<FixtureDef>,
     /// Fixture whose data sheet is open.
     pub info_def: Option<FixtureDef>,
+    /// The fixture lab, when open.
+    pub lab: Option<crate::lab::Lab>,
+    /// Closing the lab with changes not exported: asked.
+    pub lab_close_ask: bool,
     pub catalog_pick: String,
     pub add_count: u32,
     pub last_push: Instant,
@@ -369,6 +373,8 @@ impl App {
             open_url: None,
             edit_def: None,
             info_def: None,
+            lab: None,
+            lab_close_ask: false,
             catalog_pick: "head-spot-11".into(),
             add_count: 1,
             last_push: Instant::now(),
@@ -455,6 +461,18 @@ impl App {
             app.dmx_choice = p.name.clone();
         }
         if app.screenshot.is_some() {
+            // optional: LUCI_LAB=<channel> opens the fixture lab on the first library fixture,
+            // on the channel whose name has that text
+            if let Ok(q) = std::env::var("LUCI_LAB") {
+                if let Some(id) = app.project.fixtures.iter().find(|f| crate::ofl::path_of_id(&f.def_id).is_some()).map(|f| f.id) {
+                    app.open_lab(id);
+                    if let Some(lab) = app.lab.as_mut() {
+                        if let Some(i) = lab.chans.iter().position(|c| c.label.to_lowercase().contains(&q.to_lowercase())) {
+                            lab.select(i);
+                        }
+                    }
+                }
+            }
             // optional: LUCI_TAB=rig|songs|live to check other tabs
             match std::env::var("LUCI_TAB").unwrap_or_default().as_str() {
                 "rig" => {
@@ -1032,6 +1050,7 @@ impl eframe::App for App {
         self.ui_update_banner(ctx);
         // flash buttons put their channels back every frame while they are held
         self.manual.flash.clear();
+        self.lab_keys(ctx);
         match self.tab {
             Tab::Rig => self.ui_rig(ctx),
             Tab::Songs => self.ui_songs(ctx),
@@ -1046,6 +1065,7 @@ impl eframe::App for App {
         self.ui_rig_import(ctx);
         self.ui_local_import(ctx);
         self.ui_fixture_info(ctx);
+        self.ui_lab(ctx);
         self.ui_prefs(ctx);
         self.poll_update(ctx);
         self.auto_live_tick();

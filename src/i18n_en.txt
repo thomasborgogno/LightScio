@@ -1066,3 +1066,78 @@ Codice errato ||| Wrong code
 Progetto sostituito dalla web app: «{}» ||| Project replaced from the web app: “{0}”
 Progetto sostituito: «{}» ||| Project replaced: “{0}”
 La porta {} è occupata o riservata da Windows: uso la {}. Se vuoi un indirizzo fisso scegli un'altra porta (ad es. 9000). ||| Port {0} is taken or reserved by Windows: using {1}. For a fixed address pick another port (e.g. 9000).
+🧪 Laboratorio ||| 🧪 Lab
+Mappa un faro che non c'è in libreria partendo da questo modello: provi i canali uno alla volta, segni colori e gobo ed esporti un nuovo file OFL ||| Map a fixture that is not in the library starting from this model: try the channels one at a time, mark colours and gobos and export a new OFL file
+Solo per i modelli della libreria OFL o della libreria locale ||| Only for models of the OFL library or of the local library
+Il laboratorio parte solo da un modello della libreria OFL o della libreria locale ||| The lab only starts from a model of the OFL library or of the local library
+Impossibile aprire il laboratorio: {} ||| Cannot open the lab: {0}
+🧪 Laboratorio fixture ||| 🧪 Fixture lab
+Parti da: {} · modo {} · indirizzo {} · {} canali ||| Starting from: {0} · mode {1} · address {2} · {3} channels
+Nome del nuovo faro ||| Name of the new fixture
+Spegni gli altri fari ||| Other fixtures off
+L'uscita DMX non è collegata: collegala nella scheda Live per vedere il faro. ||| The DMX output is not connected: connect it in the Live tab to see the fixture.
+L'uscita DMX non risponde: controlla l'interfaccia nella scheda Live. ||| The DMX output does not answer: check the interface in the Live tab.
+Come funziona ||| How it works
+1. Scegli un canale a sinistra e dì cosa fa (Funzione). Gli altri canali restano al loro valore di base: dimmer al massimo, shutter aperto, il resto a 0 (lo cambi a sinistra). ||| 1. Pick a channel on the left and say what it does (Function). The other channels stay at their base value: dimmer full, shutter open, the rest at 0 (change it on the left).
+2. Per trovare dove cambiano colori e gobo: Spazio fa salire il valore piano piano; quando vedi cambiare premi di nuovo Spazio (CAMBIATO!). ||| 2. To find where colours and gobos change: Space makes the value go up slowly; when you see it change press Space again (CHANGED!).
+3. Il valore torna un po' indietro: con le frecce ← → trova il primo valore col colore o gobo nuovo e premi Invio: lì comincia un nuovo tratto. Scegli il colore o il gobo del tratto, poi Spazio per continuare. ||| 3. The value goes back a little: with the ← → arrows find the first value with the new colour or gobo and press Enter: a new range starts there. Pick the colour or gobo of the range, then Space to go on.
+4. Colori e gobo trovati valgono per tutti i modi DMX del faro (es. 11 e 13 canali). Alla fine esporta il file JSON OFL: non viene salvato nel programma, lo importi tu se vuoi. ||| 4. The colours and gobos found apply to every DMX mode of the fixture (e.g. 11 and 13 channels). At the end export the OFL JSON file: it is not saved in the program, you import it if you want.
+Canali ||| Channels
+Nel faro di partenza: {} ||| In the starting fixture: {0}
+Valore di base: quello che il canale tiene mentre ne provi un altro ||| Base value: what the channel holds while you try another one
+Valori di base sicuri ||| Safe base values
+Dimmer al massimo, shutter aperto, pan e tilt al centro, il resto spento ||| Dimmer full, shutter open, pan and tilt in the middle, the rest off
+💾 Esporta JSON OFL… ||| 💾 Export OFL JSON…
+Esportato in {} ||| Exported to {0}
+Chiudere il laboratorio? ||| Close the lab?
+Ci sono modifiche non esportate: chiudendo vanno perse. ||| There are changes not exported: closing loses them.
+Chiudi senza esportare ||| Close without exporting
+(canale fine o di matrice: si prova ma non si modifica) ||| (fine or matrix channel: it can be tried but not changed)
+Funzione ||| Function
+Valore ||| Value
+−1 (freccia sinistra) ||| −1 (left arrow)
++1 (freccia destra) ||| +1 (right arrow)
+Usa come base ||| Use as base
+Il canale terrà questo valore mentre provi gli altri ||| The channel will hold this value while you try the others
+CAMBIATO! (Spazio) ||| CHANGED! (Space)
+⏸ Pausa ||| ⏸ Pause
+▶ Sali da 0 (Spazio) ||| ▶ Go up from 0 (Space)
+▶ Sali da {} (Spazio) ||| ▶ Go up from {0} (Space)
+⏮ Da 0 ||| ⏮ From 0
+⤓ Nuovo tratto da qui (Invio) ||| ⤓ New range from here (Enter)
+ ms per valore |||  ms per value
+Cambiato verso {}: con ← → trova il primo valore col nuovo colore o gobo, poi Invio (nuovo tratto da lì). Spazio per continuare a salire. ||| Changed around {0}: with ← → find the first value with the new colour or gobo, then Enter (new range from there). Space to keep going up.
+Tratti del canale ||| Ranges of the channel
+Ricomincia da zero ||| Start again
+Un solo tratto su tutti i valori: poi li segni salendo con Spazio ||| One range over all the values: then you mark them going up with Space
+Prova questo tratto (valore a metà) ||| Try this range (middle value)
+Primo valore del tratto ||| First value of the range
+↻ orario ||| ↻ clockwise
+↺ antiorario ||| ↺ counter-clockwise
+descrizione ||| description
+Unisci al tratto prima ||| Join to the range before
+Colori e gobo valgono per tutti i modi DMX che usano questa ruota. ||| Colours and gobos apply to every DMX mode that uses this wheel.
+nome (in inglese per OFL) ||| name (in English for OFL)
+immagine… ||| image…
+— nessuna immagine — ||| — no image —
+nome ||| name
+Come nel faro di partenza ||| As in the starting fixture
+UV ||| UV
+Ciano ||| Cyan
+Magenta ||| Magenta
+Giallo ||| Yellow
+Lime ||| Lime
+Ruota gobo ||| Gobo wheel
+Rotazione gobo ||| Gobo rotation
+Zoom ||| Zoom
+Frost ||| Frost
+Velocità effetti ||| Effect speed
+Controllo / reset ||| Control / reset
+Chiuso ||| Closed
+Posizione ruota ||| Wheel position
+Gobo che vibra ||| Shaking gobo
+Rotazione continua ||| Continuous rotation
+Niente ||| Nothing
+Scrivi il nome del nuovo faro ||| Write the name of the new fixture
+Il file ottenuto non ha modi DMX utilizzabili ||| The resulting file has no usable DMX modes
+tra «{}» e «{}» ||| between “{0}” and “{1}”
