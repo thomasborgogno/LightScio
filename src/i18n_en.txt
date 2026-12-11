@@ -1163,3 +1163,17 @@ Automatica: fatta dalle regole dello show automatico per i fari del progetto. Mo
 👁 Accendi per provare ||| 👁 Light it to try
 Accende questa scena sopra lo show (anche sull'uscita DMX), come il pulsante della web app ||| Lights this scene over the show (also on the DMX output), like the button of the web app
 Effetti e movimenti vanno a 120 BPM (1 battito = mezzo secondo). ||| Effects and movements run at 120 BPM (1 beat = half a second).
+# MIDI sync by time
+Marcatore {} → {}s ||| Marker {0} → {1}s
+Il brano dura più di {} minuti: dopo, le luci vanno col loro orologio ||| The song is longer than {0} minutes: after that, the lights run on their own clock
+Sincronia con il player ||| Sync with the player
+⏱ A tempo (consigliata) ||| ⏱ By time (recommended)
+🎬 Una nota per scena ||| 🎬 One note per scene
+Il file contiene un marcatore di tempo ogni 2 secondi: puoi cambiare lo show, anche aggiungere, togliere e spostare scene, senza riesportare. Nessuna nota di stop: finito l'audio, lo show va avanti da solo fino all'ultima scena (anche se il player si ferma), finché non parte il brano successivo. Va riesportato solo se cambiano l'audio del brano, il numero di Program Change, il canale MIDI o i file MIDI dei musicisti. ||| The file has a time marker every 2 seconds: you can change the show, even add, remove and move scenes, without exporting again. No stop note: after the audio the show goes on by itself to its last scene (even if the player stops), until the next song starts. Export again only if the song's audio, the Program Change number, the MIDI channel or the musicians' MIDI files change.
+Come le versioni precedenti: una nota all'inizio di ogni scena. Aggiungendo, togliendo o spostando scene il file va riesportato. ||| As in earlier versions: one note at the start of every scene. Adding, removing or moving scenes requires exporting the file again.
+Sincronia cambiata: riesporta tutti i brani e ricaricali nel player ||| Sync changed: export all the songs again and load them into the player
+Sincronia MIDI a tempo: la scena non ha una nota, puoi spostarla senza riesportare il MIDI ||| MIDI sync by time: the scene has no note, you can move it without exporting the MIDI again
+Sincronia: marcatori di tempo (si cambia in Show ▸ Esporta MIDI) ||| Sync: time markers (change it in Show ▸ Export MIDI)
+Sincronia: una nota per scena (si cambia in Show ▸ Esporta MIDI) ||| Sync: one note per scene (change it in Show ▸ Export MIDI)
+MIDI Stop: lo show continua fino all'ultima scena ||| MIDI Stop: the show goes on to its last scene
+Nota {} (stop): lo show continua fino all'ultima scena ||| Note {0} (stop): the show goes on to its last scene

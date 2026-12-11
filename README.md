@@ -51,7 +51,7 @@ LightSciò is a desktop app for Windows and macOS, written in Rust with [egui](h
 | Message | Action |
 |---|---|
 | Program Change *N* | select the song with programme number *N* |
-| Note 0–119 | jump to scene *N* of the current song and run from there (resyncs the show) |
+| Note 0–119 | sync by time: time marker (see below); one note per scene: jump to scene *N* of the current song and run from there |
 | Note 120 | start the current song from the beginning |
 | Note 121 | stop |
 | Note 122 | blackout on/off |
@@ -59,7 +59,12 @@ LightSciò is a desktop app for Windows and macOS, written in Rust with [egui](h
 | Song Position Pointer | seek |
 | CC 7 | master intensity |
 
-The listening channel is configurable (default 16, or "all"). The exported `.mid` contains the Program Change, one note per scene, and an optional stop note at the end. The Live tab shows every message received.
+The listening channel is configurable (default 16, or "all"). The exported `.mid` contains the Program Change, the sync notes and an optional stop note at the end. The sync is chosen in *Show ▸ 💾 Esporta MIDI*:
+
+- **⏱ A tempo** (default for new projects): a time marker every 2 seconds, from the start to the end of the audio. Marker *k* (at *k* × 2 s) is note *k* mod 120 with velocity 100 + *k* / 120, so the first 4 minutes use velocity 100 and a song can last almost 2 hours. The file depends only on the audio, so the show can change, even with scenes added, removed or moved, **without exporting the files again**. Export again only when the song's audio, its Program Change number, the MIDI channel or the musicians' MIDI files change. A marker close to where the show already is only realigns it; one far from it (the player jumped) moves the show there. There is **no stop note**: when the player's track ends (or the markers stop coming) the lights go on by their own clock through the remaining scenes of the song, e.g. when the band plays an ending longer than the backing track. A stop note or a MIDI Stop from the player is ignored until the last scene and the last hit of the song are reached; the next song's Program Change, or the stop of the computer or of the web app, always stops the show.
+- **🎬 Una nota per scena** (projects from older versions, whose files in the player have these notes): one note at the start of every scene; adding, removing or moving scenes needs a new export.
+
+After changing the sync, export all the songs again and load them into the player. The Live tab shows every message received.
 
 ### Rack computer / automatic start
 

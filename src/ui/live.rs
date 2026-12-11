@@ -2,7 +2,6 @@
 
 use crate::app::*;
 use crate::i18n::{t, ts};
-use crate::live::*;
 use crate::midi::MidiIn;
 use crate::model::*;
 use crate::ui::stage;
@@ -61,6 +60,14 @@ impl App {
                     }
                 });
             });
+            ui.label(
+                RichText::new(match self.project.settings.midi_sync {
+                    MidiSync::Time => ts("Sincronia: marcatori di tempo (si cambia in Show ▸ Esporta MIDI)"),
+                    MidiSync::Scenes => ts("Sincronia: una nota per scena (si cambia in Show ▸ Esporta MIDI)"),
+                })
+                .size(11.0)
+                .color(Color32::GRAY),
+            );
             if self.project.settings.midi_channel == 0 && self.project.songs.iter().any(|s| !s.midi_files.is_empty()) {
                 ui.label(
                     RichText::new(ts("⚠ Con «tutti» i Program Change dei musicisti (es. tastiera sul canale 1) cambiano anche il brano delle luci: scegli il canale delle luci (di solito 16)."))
@@ -93,7 +100,7 @@ impl App {
                 }
                 if ui.button(ts("Nota stop")).clicked() {
                     if let Ok(mut s) = self.shared.lock() {
-                        s.handle_midi(&[0x90 | ch, NOTE_STOP, 100], std::time::Instant::now());
+                        s.stop_show();
                     }
                 }
             });

@@ -196,6 +196,12 @@ fn scan_track(d: &[u8], info: &mut SmfInfo) -> Result<(), String> {
 
 // ---------------------------------------------------------------- writing
 
+/// With sync by time: where the markers end, the end of the audio (the file must not change
+/// when the show does). A song not analysed: the end of its show.
+pub fn time_sync_end(song: &Song) -> f64 {
+    song.analysis.as_ref().map(|a| a.duration).filter(|d| *d > 0.0).unwrap_or_else(|| song.show_end())
+}
+
 /// Build a standard MIDI file (type 1) driving the show of one song. When the
 /// song has MIDI files of the musicians, their tracks are copied as they are
 /// and the lights track is added to them (timed on their tempo).
@@ -245,25 +251,44 @@ pub fn export_song(song: &Song, settings: &Settings) -> Export {
     t1.push((0, tname));
     t1.push((0, vec![0xC0 | ch, song.program & 0x7F]));
     list.push(ExportEvent { time: 0.0, what: format!("Program Change {} (seleziona il brano)", song.program) });
-    let note = |t1: &mut Vec<(u32, Vec<u8>)>, at: u32, n: u8| {
+    let note = |t1: &mut Vec<(u32, Vec<u8>)>, at: u32, n: u8, vel: u8| {
         // order: note-on slightly after the program change at tick 0
-        t1.push((at, vec![0x90 | ch, n, 100]));
+        t1.push((at, vec![0x90 | ch, n, vel]));
         t1.push((at + note_len, vec![0x80 | ch, n, 0]));
     };
-    let first_cue_at_zero = song.cues.first().map(|c| c.time < 0.01).unwrap_or(false);
-    if !first_cue_at_zero {
-        note(&mut t1, 0, NOTE_PLAY_FROM_START);
-        list.push(ExportEvent { time: 0.0, what: format!("Nota {NOTE_PLAY_FROM_START} (avvia lo show)") });
-    }
-    for (i, c) in song.cues.iter().enumerate().take(MAX_CUE_NOTE as usize + 1) {
-        note(&mut t1, ticks(c.time), i as u8);
-        list.push(ExportEvent { time: c.time, what: format!("Nota {i} → scena «{}»", c.name) });
-    }
-    if settings.stop_note_at_end {
-        // after the audio, or after the last scene when the scenes go on after it
-        let end = song.show_end();
-        note(&mut t1, ticks(end), NOTE_STOP);
-        list.push(ExportEvent { time: end, what: format!("Nota {NOTE_STOP} (fine show)") });
+    match settings.midi_sync {
+        MidiSync::Scenes => {
+            let first_cue_at_zero = song.cues.first().map(|c| c.time < 0.01).unwrap_or(false);
+            if !first_cue_at_zero {
+                note(&mut t1, 0, NOTE_PLAY_FROM_START, 100);
+                list.push(ExportEvent { time: 0.0, what: format!("Nota {NOTE_PLAY_FROM_START} (avvia lo show)") });
+            }
+            for (i, c) in song.cues.iter().enumerate().take(MAX_CUE_NOTE as usize + 1) {
+                note(&mut t1, ticks(c.time), i as u8, 100);
+                list.push(ExportEvent { time: c.time, what: format!("Nota {i} → scena «{}»", c.name) });
+            }
+            if settings.stop_note_at_end {
+                // after the audio, or after the last scene when the scenes go on after it
+                let end = song.show_end();
+                note(&mut t1, ticks(end), NOTE_STOP, 100);
+                list.push(ExportEvent { time: end, what: format!("Nota {NOTE_STOP} (fine show)") });
+            }
+        }
+        MidiSync::Time => {
+            // only the length of the audio counts: the show can change without a new file
+            let end = time_sync_end(song);
+            let mut k = 0;
+            while let Some((n, vel)) = marker_note(k).filter(|_| k as f64 * MARKER_EVERY < end || k == 0) {
+                note(&mut t1, ticks(k as f64 * MARKER_EVERY), n, vel);
+                k += 1;
+            }
+            list.push(ExportEvent { time: 0.0, what: "Marcatore 0 (avvia lo show)".to_string() });
+            list.push(ExportEvent { time: MARKER_EVERY, what: format!("Marcatori di tempo ogni {MARKER_EVERY} s: {k}") });
+            if (k as f64) * MARKER_EVERY < end {
+                warnings.push(crate::i18n::t(&format!("Il brano dura più di {} minuti: dopo, le luci vanno col loro orologio", (MAX_MARKERS as f64 * MARKER_EVERY / 60.0) as u32)));
+            }
+            // no stop note: after the audio the show goes on by itself to its last scene
+        }
     }
 
     let mut chunks: Vec<Vec<u8>> = vec![];
@@ -449,9 +474,121 @@ mod tests {
         out
     }
 
+    fn scenes() -> Settings {
+        Settings { midi_sync: MidiSync::Scenes, ..Settings::default() }
+    }
+
+    /// (tick, note, velocity) of the note-ons of the lights track.
+    fn light_notes_vel(bytes: &[u8]) -> Vec<(u32, u8, u8)> {
+        let f = parse_smf(bytes).unwrap();
+        let d = f.tracks.last().unwrap();
+        let (mut i, mut tick, mut out) = (0, 0, vec![]);
+        while i < d.len() {
+            tick += read_vlq(d, &mut i).unwrap();
+            let st = d[i];
+            i += 1;
+            match st {
+                0xFF => {
+                    i += 1;
+                    let l = read_vlq(d, &mut i).unwrap() as usize;
+                    i += l;
+                }
+                _ if st & 0xF0 == 0xC0 => i += 1,
+                _ => {
+                    if st & 0xF0 == 0x90 {
+                        out.push((tick, d[i], d[i + 1]));
+                    }
+                    i += 2;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn by_time_the_file_does_not_change_with_the_show() {
+        let mut s = song(vec![]);
+        s.analysis = Some(Analysis { duration: 300.0, ..Analysis::default() });
+        let set = Settings::default();
+        assert_eq!(set.midi_sync, MidiSync::Time, "new projects");
+        let ex = export_song(&s, &set);
+        let notes = light_notes_vel(&ex.bytes);
+        // a marker every 2 s until the end of the audio (0..298 s), no stop note
+        assert!(set.stop_note_at_end);
+        assert_eq!(notes.len(), 150);
+        assert_eq!(notes[0], (0, 0, 100));
+        assert_eq!(notes[1], (1920, 1, 100));
+        // marker 121 at 242 s: note 1, velocity 101 (242 s = 484 quarters)
+        assert_eq!(notes[121], (484 * 480, 1, 101));
+        // scenes added, moved, removed: the same file
+        s.cues.push(Cue::blank(50.0, "c"));
+        s.cues[1].time = 7.5;
+        s.cues.remove(0);
+        s.hits.push(Hit::new(9.0, HitKind::Flash, 0.2));
+        assert_eq!(export_song(&s, &set).bytes, ex.bytes);
+        // the markers as the MIDI input reads them
+        for k in [0, 1, 119, 120, 121, 3000, MAX_MARKERS - 1] {
+            let (n, v) = marker_note(k).unwrap();
+            assert_eq!(marker_index(n, v), k);
+        }
+        assert_eq!(marker_note(MAX_MARKERS), None);
+        assert_eq!(marker_index(5, 64), 5, "a player that sends a lower velocity: the first 4 minutes still work");
+    }
+
+    #[test]
+    fn the_midi_input_follows_the_markers() {
+        let mut p = Project::default();
+        let mut s = song(vec![]);
+        s.cues[1].time = 10.0;
+        // a last scene after the end of the audio (the band goes on)
+        s.cues.push(Cue::blank(500.0, "coda"));
+        p.songs.push(s);
+        let shared = crate::live::Shared::new(p);
+        let mut sh = crate::live::lock(&shared);
+        let now = Instant::now();
+        // marker 121: 242 s, playing
+        sh.handle_midi(&[0x9F, 1, 101], now);
+        assert!(sh.transport.playing && (sh.transport.pos() - 242.0).abs() < 0.1, "{}", sh.transport.pos());
+        // the next one a little late: only realigned, not a change
+        let gen = sh.transport.gen;
+        sh.transport.anchor_pos = 243.9;
+        sh.handle_midi(&[0x9F, 2, 101], now);
+        assert_eq!(sh.transport.gen, gen);
+        assert!((sh.transport.pos() - 244.0).abs() < 0.1);
+        // far from it (the player jumped): the show jumps
+        sh.handle_midi(&[0x9F, 10, 100], now);
+        assert!(sh.transport.gen > gen && (sh.transport.pos() - 20.0).abs() < 0.1);
+        // the player stops (stop note, MIDI Stop) or the markers end: the show goes on to its end
+        sh.handle_midi(&[0x9F, NOTE_STOP, 100], now);
+        sh.handle_midi(&[0xFC], now);
+        assert!(sh.transport.playing, "scenes still to come");
+        sh.transport.anchor_pos = 600.0;
+        sh.handle_midi(&[0x9F, NOTE_STOP, 100], now);
+        assert!(!sh.transport.playing, "after the last scene the stop note stops");
+        sh.handle_midi(&[0x9F, 10, 100], now);
+        sh.stop_show();
+        assert!(!sh.transport.playing, "the stop of the computer or of the phone always stops");
+        // the notes of older files: note 1 = scene 1
+        let mut p = (*sh.project).clone();
+        p.settings.midi_sync = MidiSync::Scenes;
+        sh.project = std::sync::Arc::new(p);
+        sh.handle_midi(&[0x9F, 1, 100], now);
+        assert!((sh.transport.pos() - 10.0).abs() < 0.1);
+        sh.handle_midi(&[0x9F, NOTE_STOP, 100], now);
+        assert!(!sh.transport.playing, "one note per scene: the stop note stops, as before");
+    }
+
+    #[test]
+    fn older_projects_keep_one_note_per_scene() {
+        let p: Project = serde_json::from_str(r#"{"name":"x","stage":{"width":10,"depth":6,"truss_front":4,"truss_back":5},"custom_defs":[],"fixtures":[],"songs":[],"settings":{"midi_channel":16}}"#).unwrap();
+        assert_eq!(p.settings.midi_sync, MidiSync::Scenes);
+        let back: Project = serde_json::from_str(&serde_json::to_string(&Project::default()).unwrap()).unwrap();
+        assert_eq!(back.settings.midi_sync, MidiSync::Time);
+    }
+
     #[test]
     fn without_files_the_standard_timebase() {
-        let ex = export_song(&song(vec![]), &Settings::default());
+        let ex = export_song(&song(vec![]), &scenes());
         let f = parse_smf(&ex.bytes).unwrap();
         assert_eq!((f.ppq, f.tempo(), f.tracks.len(), ex.merged), (480, STD_US_PER_Q, 2, 0));
         // 2 s at 120 BPM = 4 quarters
@@ -461,7 +598,7 @@ mod tests {
     #[test]
     fn keyboard_tracks_are_copied_and_lights_added() {
         let keys = keys_file(1, STD_US_PER_Q);
-        let ex = export_song(&song(vec![keys.clone()]), &Settings::default());
+        let ex = export_song(&song(vec![keys.clone()]), &scenes());
         assert!(ex.warnings.is_empty(), "{:?}", ex.warnings);
         assert_eq!(ex.merged, 1);
         let f = parse_smf(&ex.bytes).unwrap();
@@ -477,7 +614,7 @@ mod tests {
     #[test]
     fn lights_follow_the_tempo_of_the_keyboard_file() {
         // 100 BPM: 2 s = 3.333 quarters = 1600 ticks
-        let ex = export_song(&song(vec![keys_file(1, 600_000)]), &Settings::default());
+        let ex = export_song(&song(vec![keys_file(1, 600_000)]), &scenes());
         assert_eq!(ex.merged, 1);
         assert_eq!(parse_smf(&ex.bytes).unwrap().tempo(), 600_000);
         assert_eq!(light_notes(&ex.bytes)[1], (1600, 1));

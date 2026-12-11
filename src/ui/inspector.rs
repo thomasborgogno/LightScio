@@ -258,6 +258,7 @@ impl App {
         let slots = self.project.look_slots();
         let ana = self.cur_song().and_then(|s| s.analysis.clone()).unwrap_or_default();
         let show_all = self.show_all_groups;
+        let sync = self.project.settings.midi_sync;
         let mut delete = false;
         let mut dup: Option<bool> = None;
         let mut unlink = false;
@@ -300,7 +301,9 @@ impl App {
                     .on_hover_text(ts("Prima dell'inizio della scena successiva: da quando comincia a sfumare in quella. Con il fade in della successiva diventa un'unica dissolvenza incrociata. L'ultima scena sfuma al buio, finendo con l'audio."));
             });
             ui.label(
-                RichText::new(if i <= crate::live::MAX_CUE_NOTE as usize {
+                RichText::new(if sync == MidiSync::Time {
+                    ts("Sincronia MIDI a tempo: la scena non ha una nota, puoi spostarla senza riesportare il MIDI").to_string()
+                } else if i <= crate::live::MAX_CUE_NOTE as usize {
                     crate::i18n::t(&format!("Nota MIDI: {} ({})", i, crate::midi::note_name(i as u8)))
                 } else {
                     ts("Oltre la scena 119 non c'è nota MIDI dedicata").to_string()

@@ -44,6 +44,21 @@ pub fn computer_name() -> &'static str {
     })
 }
 
+/// What the notes of the exported MIDI files say, and how the MIDI input reads them.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub enum MidiSync {
+    /// Time markers every `live::MARKER_EVERY` seconds: the show can change (scenes added,
+    /// removed, moved) without exporting the files again.
+    Time,
+    /// One note at the start of every scene (note n = scene n): files of older versions.
+    Scenes,
+}
+
+/// Projects saved before the time markers: their files in the player have scene notes.
+fn older_sync() -> MidiSync {
+    MidiSync::Scenes
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -52,6 +67,9 @@ pub struct Settings {
     pub dmx_fps: u32,
     pub claude_command: String,
     pub stop_note_at_end: bool,
+    /// What the notes of the exported files say (new projects: time markers).
+    #[serde(default = "older_sync")]
+    pub midi_sync: MidiSync,
     pub master: f32,
     /// MIDI input and DMX interface last used on each computer, by computer name: the ports
     /// have other names on another computer (the project goes from home to the rack).
@@ -88,6 +106,7 @@ impl Default for Settings {
             dmx_fps: 40,
             claude_command: "claude".to_string(),
             stop_note_at_end: true,
+            midi_sync: MidiSync::Time,
             master: 1.0,
             device_ports: Default::default(),
             midi_port: String::new(),

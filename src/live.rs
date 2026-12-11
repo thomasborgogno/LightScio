@@ -11,6 +11,27 @@ pub const NOTE_STOP: u8 = 121;
 pub const NOTE_BLACKOUT: u8 = 122;
 pub const MAX_CUE_NOTE: u8 = 119;
 
+/// Sync by time (`MidiSync::Time`): the files have a marker every this many seconds.
+pub const MARKER_EVERY: f64 = 2.0;
+/// A marker is a note 0..=119 with a velocity from 100 up: marker k = note k % 120 with
+/// velocity 100 + k / 120 (the first 4 minutes at velocity 100, like the other notes).
+const MARKER_VELOCITY: u8 = 100;
+/// Markers that fit in the velocities: 28 × 120, almost 2 hours.
+pub const MAX_MARKERS: u32 = (128 - MARKER_VELOCITY as u32) * (MAX_CUE_NOTE as u32 + 1);
+/// A transport this close to a marker is only realigned (not counted as a change).
+const MARKER_DRIFT: f64 = 0.25;
+
+/// (note, velocity) of marker `k` (at `k * MARKER_EVERY` seconds).
+pub fn marker_note(k: u32) -> Option<(u8, u8)> {
+    let per = MAX_CUE_NOTE as u32 + 1;
+    (k < MAX_MARKERS).then(|| ((k % per) as u8, MARKER_VELOCITY + (k / per) as u8))
+}
+
+/// The marker of a note 0..=119 and its velocity (a lower velocity: the first 120 markers).
+pub fn marker_index(note: u8, velocity: u8) -> u32 {
+    velocity.saturating_sub(MARKER_VELOCITY) as u32 * (MAX_CUE_NOTE as u32 + 1) + note as u32
+}
+
 /// Moving heads at a saved position being edited: (fixture id, pan, tilt) each, and whether they are lit.
 pub type AimPreview = (Vec<(u32, f32, f32)>, bool);
 
@@ -208,6 +229,48 @@ impl Shared {
         (self.fade.0, self.fade.1)
     }
 
+    /// Sync by time, playing, and the show of the song not over: the player that stops (at the
+    /// end of its track, or by hand) does not stop the lights. They go on by themselves to
+    /// the last scene; the next song (Program Change) or the stop of the computer or of the
+    /// phone stop them.
+    fn goes_on(&self) -> bool {
+        let song = self.project.songs.get(self.transport.song);
+        self.project.settings.midi_sync == MidiSync::Time && self.transport.playing && song.is_some_and(|s| self.transport.pos() < s.show_content_end())
+    }
+
+    /// Stop the show (the stop button of the web app's test): always, whatever the sync.
+    pub fn stop_show(&mut self) {
+        self.transport.stop(true);
+        self.log("Stop".into());
+    }
+
+    /// Play the current song from the start of scene `n` (a scene note, or the test without player).
+    pub fn start_scene(&mut self, n: usize, at: Instant) {
+        let Some(song) = self.project.songs.get(self.transport.song) else { return };
+        if let Some(c) = song.cues.get(n) {
+            let (t, name) = (c.time, c.name.clone());
+            self.blackout = false;
+            self.transport.play_from(t, at, true);
+            self.log(format!("Nota {n} → scena «{name}» ({:.2}s)", t));
+        } else {
+            self.log(format!("Nota {n}: il brano non ha una scena {}", n));
+        }
+    }
+
+    /// A time marker: the song is at `k * MARKER_EVERY` seconds. Close to it: only realigned,
+    /// quietly (one every two seconds); otherwise the show jumps there (and plays).
+    fn marker(&mut self, k: u32, at: Instant) {
+        let pos = k as f64 * MARKER_EVERY;
+        let tr = &mut self.transport;
+        if tr.playing && (tr.pos() - pos).abs() < MARKER_DRIFT {
+            tr.anchor = at;
+            tr.anchor_pos = pos;
+            return;
+        }
+        tr.play_from(pos, at, true);
+        self.log(format!("Marcatore {k} → {:.0}s", pos));
+    }
+
     /// Switch a standard scene on (it ends the blackout: it is there to light the stage) or off.
     pub fn set_standard(&mut self, standard: Option<Standard>) {
         if standard.is_some() && standard != self.standard {
@@ -261,6 +324,10 @@ impl Shared {
                 return;
             }
             0xFC => {
+                if self.goes_on() {
+                    self.log("MIDI Stop: lo show continua fino all'ultima scena".into());
+                    return;
+                }
                 self.transport.pause();
                 self.transport.by_midi = true;
                 self.log("MIDI Stop → pausa".into());
@@ -315,21 +382,16 @@ impl Shared {
                         self.transport.play_from(0.0, at, true);
                         self.log(format!("Nota {note} → «{}» dall'inizio", song.name));
                     }
+                    NOTE_STOP if self.goes_on() => self.log(format!("Nota {note} (stop): lo show continua fino all'ultima scena")),
                     NOTE_STOP => {
                         self.transport.stop(true);
                         self.log(format!("Nota {note} → stop"));
                     }
                     NOTE_BLACKOUT => {}
-                    n if n <= MAX_CUE_NOTE => {
-                        if let Some(c) = song.cues.get(n as usize) {
-                            let (t, name) = (c.time, c.name.clone());
-                            self.blackout = false;
-                            self.transport.play_from(t, at, true);
-                            self.log(format!("Nota {n} → scena «{name}» ({:.2}s)", t));
-                        } else {
-                            self.log(format!("Nota {n}: il brano non ha una scena {}", n));
-                        }
-                    }
+                    n if n <= MAX_CUE_NOTE => match self.project.settings.midi_sync {
+                        MidiSync::Scenes => self.start_scene(n as usize, at),
+                        MidiSync::Time => self.marker(marker_index(n, msg[2]), at),
+                    },
                     _ => self.log(format!("Nota {note}: non usata")),
                 }
             }

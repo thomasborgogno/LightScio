@@ -20,7 +20,7 @@
 //! another computer, for the computer in the rack): it asks for the admin code again and is
 //! refused while the show plays.
 
-use crate::live::{lock, SharedHandle, Standard, MAX_CUE_NOTE, NOTE_PLAY_FROM_START, NOTE_STOP};
+use crate::live::{lock, SharedHandle, Standard, MAX_CUE_NOTE, NOTE_PLAY_FROM_START};
 use crate::model::{PanHome, Project};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -385,7 +385,7 @@ fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), Stri
             let mut s = lock(shared);
             let ch = s.project.settings.midi_channel.clamp(1, 16) - 1;
             if c == "test_stop" {
-                s.handle_midi(&[0x90 | ch, NOTE_STOP, 100], now);
+                s.stop_show();
                 return Ok(());
             }
             let si = get_u32(v, "song")? as usize;
@@ -398,7 +398,8 @@ fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), Stri
                     if n > MAX_CUE_NOTE as u32 {
                         return Err("scene out of range".into());
                     }
-                    s.handle_midi(&[0x90 | ch, n as u8, 100], now);
+                    // the scene itself, whatever the notes of the files say
+                    s.start_scene(n as usize, now);
                 }
                 _ => {}
             }

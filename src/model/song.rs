@@ -382,6 +382,15 @@ impl Song {
             }
         }
     }
+    /// Where the scenes and the hits of the song end, whatever the audio: the last scene
+    /// reached (and its fade to dark, if it has one), the last hit over.
+    pub fn show_content_end(&self) -> f64 {
+        let mut end = self.cues.iter().map(|c| c.time + c.fade.max(0.0)).chain(self.hits.iter().map(|h| h.time + h.duration)).fold(0.0, f64::max);
+        if let Some(c) = self.cues.last().filter(|c| c.fade_out > 0.0) {
+            end = end.max(self.duration().max(c.time + c.fade + c.fade_out));
+        }
+        end
+    }
     /// Where the show ends: the end of the audio, or later when scenes or hits go on after it.
     pub fn show_end(&self) -> f64 {
         let audio = self.duration();

@@ -3,7 +3,7 @@
 use crate::app::*;
 use crate::i18n::ts;
 use crate::autoshow;
-use crate::model::ColorMood;
+use crate::model::{ColorMood, MidiSync};
 use crate::ui::stage;
 use egui::{vec2, Color32, RichText, Sense};
 
@@ -209,7 +209,22 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
-                    ui.checkbox(&mut self.project.settings.stop_note_at_end, ts("Nota di stop a fine brano"));
+                    if self.project.settings.midi_sync == MidiSync::Scenes {
+                        ui.checkbox(&mut self.project.settings.stop_note_at_end, ts("Nota di stop a fine brano"));
+                    }
+                    ui.separator();
+                    ui.label(RichText::new(ts("Sincronia con il player")).color(Color32::GRAY));
+                    let sync = &mut self.project.settings.midi_sync;
+                    let before = *sync;
+                    ui.selectable_value(sync, MidiSync::Time, ts("⏱ A tempo (consigliata)")).on_hover_text(ts(
+                        "Il file contiene un marcatore di tempo ogni 2 secondi: puoi cambiare lo show, anche aggiungere, togliere e spostare scene, senza riesportare. Nessuna nota di stop: finito l'audio, lo show va avanti da solo fino all'ultima scena (anche se il player si ferma), finché non parte il brano successivo. Va riesportato solo se cambiano l'audio del brano, il numero di Program Change, il canale MIDI o i file MIDI dei musicisti.",
+                    ));
+                    ui.selectable_value(sync, MidiSync::Scenes, ts("🎬 Una nota per scena")).on_hover_text(ts(
+                        "Come le versioni precedenti: una nota all'inizio di ogni scena. Aggiungendo, togliendo o spostando scene il file va riesportato.",
+                    ));
+                    if *sync != before {
+                        self.status = ts("Sincronia cambiata: riesporta tutti i brani e ricaricali nel player").into();
+                    }
                 });
                 ui.menu_button(ts("✨ Genera show"), |ui| {
                     if let Some(song) = self.cur_song_mut() {
