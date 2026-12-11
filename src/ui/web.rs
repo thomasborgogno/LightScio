@@ -409,8 +409,17 @@ impl App {
     pub fn ui_web_remote(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new(ts("Controllo da telefono o tablet")).strong());
         ui.checkbox(&mut self.project.settings.web_remote, ts("Attiva la web app di controllo in rete locale")).on_hover_text(ts(
-            "Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, posizioni delle teste e fari sul palco (a show fermo), prova senza player. Non modifica brani e scene. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo).",
+            "Una pagina per telefono e tablet sulla stessa rete: stato, blackout, luci frontali, scene standard, MIDI e DMX, indirizzi dei fari, orientamento delle teste, posizioni delle teste e fari sul palco (a show fermo), prova senza player. Non modifica brani e scene. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo).",
         ));
+        ui.horizontal(|ui| {
+            ui.label(ts("Scene standard"));
+            if ui.button(ts("✏ Veloce…")).on_hover_text(ts("Modifica la scena standard veloce")).clicked() {
+                self.standard_edit = Some(true);
+            }
+            if ui.button(ts("✏ Lenta…")).on_hover_text(ts("Modifica la scena standard lenta")).clicked() {
+                self.standard_edit = Some(false);
+            }
+        });
         if !self.project.settings.web_remote {
             return;
         }
@@ -424,7 +433,7 @@ impl App {
             ui.label(ts("Codice admin"));
             let code = &mut self.project.settings.web_code;
             ui.add(egui::TextEdit::singleline(code).desired_width(90.0).font(egui::TextStyle::Monospace)).on_hover_text(ts(
-                "Senza questo codice un telefono vede solo il Live (stato, blackout, intensità). Col codice, sul telefono si attiva la modalità admin: collegamenti, fari, palco e prova senza player. Solo cifre; vuoto = nessun codice. Si salva col progetto.",
+                "Senza questo codice un telefono vede solo il Live (stato, blackout, luci frontali, scene standard). Col codice, sul telefono si attiva la modalità admin: collegamenti, fari, palco e prova senza player. Solo cifre; vuoto = nessun codice. Si salva col progetto.",
             ));
             // digits only: the phone shows the numeric keyboard
             code.retain(|c| c.is_ascii_digit());

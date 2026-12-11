@@ -254,28 +254,7 @@ impl App {
     }
 
     fn inspect_cue(&mut self, ui: &mut egui::Ui, i: usize) {
-        let groups: Vec<GroupRow> = self
-            .project
-            .groups
-            .iter()
-            .map(|g| {
-                let members: Vec<&FixtureInstance> = self.project.fixtures.iter().filter(|f| f.group == g.id).collect();
-                let moving = members.iter().any(|f| self.project.def(&self.catalog, &f.def_id).map(|d| d.kind.is_moving()).unwrap_or(false));
-                let positions = self
-                    .project
-                    .positions
-                    .iter()
-                    .filter(|p| members.iter().any(|f| p.aim(f.id).is_some()))
-                    .map(|p| (p.id, p.name.clone()))
-                    .collect();
-                let gobos = members.iter().find_map(|f| Some(self.project.def(&self.catalog, &f.def_id)?.gobo_choices()).filter(|c| !c.is_empty())).unwrap_or_default().into_iter().map(|c| c.name).collect();
-                let wheel = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb()).map(|d| d.color_wheel.iter().map(|s| s.color).collect::<Vec<_>>()).unwrap_or_default();
-                let defs: Vec<&FixtureDef> = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).collect();
-                let prism = (defs.iter().any(|d| d.has_prism()), defs.iter().any(|d| d.prism_rotates()));
-                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism, tilt_range: tilt_range(&defs) }
-            })
-            .collect();
-        let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
+        let rows = self.look_rows();
         let slots = self.project.look_slots();
         let ana = self.cur_song().and_then(|s| s.analysis.clone()).unwrap_or_default();
         let show_all = self.show_all_groups;
@@ -290,14 +269,6 @@ impl App {
         let mut edit: Option<(Cue, (f64, String))> = None;
         let faders_on = self.show_cue_faders;
         let mut regen = false;
-        // groups that have lights, and are not only for hits (blinders, strobes)
-        let lit_groups: Vec<usize> = self
-            .project
-            .groups
-            .iter()
-            .filter(|g| !matches!(g.kind, GroupKind::Blinders | GroupKind::Strobes) && self.project.fixtures.iter().any(|f| f.group == g.id))
-            .map(|g| g.id as usize)
-            .collect();
         {
             let Some(s) = self.cur_song_mut() else { return };
             let ncues = s.cues.len();
@@ -390,40 +361,7 @@ impl App {
                     .response
                     .on_hover_text(ts("Collega questa scena a un'altra: prende il suo contenuto, e da ora modificandone una si modificano tutte"));
             });
-            // quick edits of the whole scene
-            if !c.dark {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(ts("Accendi tutto")).on_hover_text(ts("Tutti i gruppi al 100% (accecatori e strobo restano ai colpi)")).clicked() {
-                        for &g in &lit_groups {
-                            if let Some(l) = c.looks.get_mut(g) {
-                                l.intensity = 1.0;
-                            }
-                        }
-                    }
-                    if ui.button(ts("Spegni tutto")).clicked() {
-                        for l in c.looks.iter_mut() {
-                            l.intensity = 0.0;
-                        }
-                    }
-                    if ui.button(ts("✨ Rigenera")).on_hover_text(ts("Nuova proposta del generatore per questa scena, secondo la parte del brano (ogni clic una variante)")).clicked() {
-                        regen = true;
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(ts("Un colore per tutti:")).color(Color32::GRAY));
-                    for col in [[255, 0, 0], [255, 110, 0], [255, 200, 0], [0, 255, 60], [0, 230, 170], [0, 200, 255], [0, 40, 255], [120, 0, 255], [255, 0, 160], [255, 255, 255]] {
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
-                        ui.painter().rect_filled(r, 3.0, Color32::from_rgb(col[0], col[1], col[2]));
-                        if resp.on_hover_text(ts("Dà questo colore a tutti i gruppi della scena")).clicked() {
-                            for &g in &lit_groups {
-                                if let Some(l) = c.looks.get_mut(g) {
-                                    l.colors = vec![col];
-                                }
-                            }
-                        }
-                    }
-                });
-            }
+            quick_edits_ui(ui, c, &rows, Some(&mut regen));
             // advanced: DMX channels set by hand in this scene
             ui.horizontal_wrapped(|ui| {
                 let on = ui
@@ -444,214 +382,8 @@ impl App {
             if c.dark {
                 ui.label(RichText::new(ts("Tutto spento fino alla scena successiva: le teste mobili si preparano per quella.")).color(Color32::GRAY));
             }
-            let dark = c.dark;
-            let cue_time = c.time;
-            for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism, tilt_range } in groups.iter().filter(|_| !dark) {
-                if *count == 0 && !show_all {
-                    continue;
-                }
-                let Some(look) = c.looks.get_mut(*gid as usize) else { continue };
-                let col = look.colors.first().copied().unwrap_or([255, 255, 255]);
-                let title = RichText::new(crate::i18n::t(&format!("{}  ({} fari) — {}%", gname, count, (look.intensity * 100.0) as i32))).color(if look.intensity > 0.01 {
-                    c32(col)
-                } else {
-                    Color32::GRAY
-                });
-                let g = gid;
-                egui::CollapsingHeader::new(title).id_salt(("grp", *g)).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
-                    // reset of the group, after a second confirmation
-                    let ask = egui::Id::new(("reset_grp", cue_time.to_bits(), *g));
-                    let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
-                    ui.horizontal(|ui| {
-                        ui.label(ts("Intensità"));
-                        ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0).fixed_decimals(2));
-                        if !asking && ui.small_button("⟲").on_hover_text(ts("Reimposta il gruppo: tutti i valori al predefinito, gruppo spento")).clicked() {
-                            ui.data_mut(|d| d.insert_temp(ask, true));
-                        }
-                    });
-                    if asking {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(ts("Reimpostare e spegnere questo gruppo?")).color(Color32::from_rgb(255, 190, 90)));
-                            if ui.button(ts("Sì, reimposta")).clicked() {
-                                *look = GroupLook::default();
-                                ui.data_mut(|d| d.remove::<bool>(ask));
-                            }
-                            if ui.button(ts("Annulla")).clicked() {
-                                ui.data_mut(|d| d.remove::<bool>(ask));
-                            }
-                        });
-                    }
-                    if wheel.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(ts("Colori"));
-                            let mut remove = None;
-                            let n = look.colors.len();
-                            for (k, c) in look.colors.iter_mut().enumerate() {
-                                ui.color_edit_button_srgb(c);
-                                if n > 1 && ui.small_button("×").clicked() {
-                                    remove = Some(k);
-                                }
-                            }
-                            if let Some(k) = remove {
-                                look.colors.remove(k);
-                            }
-                            if look.colors.len() < 6 && ui.small_button("+").clicked() {
-                                let last = *look.colors.last().unwrap_or(&[255, 255, 255]);
-                                look.colors.push(last);
-                            }
-                        });
-                    }
-                    // the colours to pick from: the swatches, or the wheel of the group's spots
-                    let palette: &[[u8; 3]] = if wheel.is_empty() { &SWATCHES } else { wheel };
-                    ui.horizontal_wrapped(|ui| {
-                        if !wheel.is_empty() {
-                            ui.label(ts("Colori della ruota"));
-                        }
-                        for sw in palette.iter().copied() {
-                            let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
-                            ui.painter().rect_filled(r, 3.0, c32(sw));
-                            if look.colors.contains(&sw) && !wheel.is_empty() {
-                                ui.painter().rect_stroke(r.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Outside);
-                            }
-                            if resp.on_hover_text(ts("Clic: usa questo colore · Maiusc+clic: aggiungi")).clicked() {
-                                if ui.input(|i| i.modifiers.shift) {
-                                    if !look.colors.contains(&sw) {
-                                        look.colors.push(sw);
-                                    }
-                                } else {
-                                    look.colors = vec![sw];
-                                }
-                            }
-                        }
-                    });
-                    if look.colors.len() > 1 {
-                        ui.horizontal(|ui| {
-                            ui.label(ts("Distribuzione colori"));
-                            egui::ComboBox::from_id_salt(("cspread", *g)).selected_text(look.color_spread.label()).width(150.0).show_ui(ui, |ui| {
-                                for s in ColorSpread::ALL {
-                                    ui.selectable_value(&mut look.color_spread, s, s.label());
-                                }
-                            })
-                            .response
-                            .on_hover_text(ts("Come i colori vanno ai fari del gruppo, da sinistra a destra: tutti il primo colore, uno dopo l'altro, o simmetrici (esterni col primo colore, interni col secondo)"));
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(ts("Effetto"));
-                        egui::ComboBox::from_id_salt(("eff", *g)).selected_text(look.effect.label()).width(150.0).show_ui(ui, |ui| {
-                            for e in Effect::ALL {
-                                ui.selectable_value(&mut look.effect, e, e.label());
-                            }
-                        });
-                    });
-                    if !matches!(look.effect, Effect::Static | Effect::Off | Effect::Kick | Effect::Snare | Effect::Sparkle) {
-                        ui.horizontal(|ui| {
-                            ui.label(ts("Velocità"));
-                            rate_combo(ui, ("rate", *g), &mut look.rate, &RATES);
-                        });
-                    }
-                    if *moving || show_all {
-                        if !gobos.is_empty() {
-                            ui.horizontal(|ui| {
-                                ui.label(ts("Gobo"));
-                                let cur = match look.gobo {
-                                    Some(k) => gobos[k as usize % gobos.len()].clone(),
-                                    None => ts("— non gestito —").to_string(),
-                                };
-                                egui::ComboBox::from_id_salt(("gobo", *g)).selected_text(cur).width(150.0).show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut look.gobo, None, ts("— non gestito —"));
-                                    for (n, name) in gobos.iter().enumerate() {
-                                        let sel = look.gobo.map(|k| k as usize % gobos.len() == n).unwrap_or(false);
-                                        if ui.selectable_label(sel, name).clicked() {
-                                            look.gobo = Some(n as u32);
-                                        }
-                                    }
-                                })
-                                .response
-                                .on_hover_text(ts("Gobo fisso della ruota dei fari del gruppo (o fascio aperto). I generatori ne scelgono uno a caso per ogni scena. «Non gestito»: il canale resta al valore di riposo."));
-                            });
-                        }
-                        if prism.0 {
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut look.prism, ts("Prisma")).on_hover_text(ts("Inserisce il prisma dei fari del gruppo che ce l'hanno (il fascio si moltiplica)."));
-                                if look.prism && prism.1 {
-                                    ui.label(ts("Rotazione"));
-                                    ui.add(egui::Slider::new(&mut look.prism_rotate, 0.0..=1.0).fixed_decimals(2).custom_formatter(|v, _| if v <= 0.0 { ts("ferma").to_string() } else { format!("{:.0}%", v * 100.0) }))
-                                        .on_hover_text(ts("Velocità di rotazione del prisma: 0 = fermo."));
-                                }
-                            });
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(ts("Posizione"));
-                            let free = ts("— libera —");
-                            let cur = look.position.and_then(|id| pos_names.iter().find(|p| p.0 == id)).map(|p| p.1.clone()).unwrap_or_else(|| free.to_string());
-                            egui::ComboBox::from_id_salt(("pos", *g))
-                                .selected_text(cur)
-                                .width(150.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut look.position, None, free);
-                                    for (pid, pname) in positions {
-                                        ui.selectable_value(&mut look.position, Some(*pid), pname);
-                                    }
-                                })
-                                .response
-                                .on_hover_text(ts("Posizione salvata in «Fari e palco ▸ 🎯 Posizioni» (es. «Cantante»): le teste puntano lì; il movimento scelto si fa attorno a quel punto."));
-                        });
-                        if positions.is_empty() && look.position.is_none() {
-                            ui.label(RichText::new(ts("Nessuna posizione per queste teste: creale in «Fari e palco ▸ 🎯 Posizioni».")).size(10.5).color(Color32::GRAY));
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(ts("Movimento"));
-                            egui::ComboBox::from_id_salt(("mv", *g)).selected_text(look.movement.label()).width(150.0).show_ui(ui, |ui| {
-                                for m in Movement::ALL {
-                                    ui.selectable_value(&mut look.movement, m, m.label());
-                                }
-                            });
-                        });
-                        if look.movement != Movement::Still {
-                            ui.horizontal(|ui| {
-                                ui.label(ts("Ampiezza"));
-                                ui.add(egui::Slider::new(&mut look.move_size, 0.0..=1.0).fixed_decimals(2));
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(ts("Ciclo"));
-                                rate_combo(ui, ("mrate", *g), &mut look.move_rate, &MOVE_RATES);
-                            });
-                        }
-                        // with a position the pan and the tilt come from it
-                        if look.position.is_none() {
-                            ui.horizontal(|ui| {
-                                ui.label(ts("Pan"));
-                                ui.add(egui::Slider::new(&mut look.pan, -180.0..=180.0).suffix("°").clamping(egui::SliderClamping::Edits))
-                                    .on_hover_text(ts("Direzione delle teste sul palco: 0° = verso il pubblico, ±90° = di lato, ±180° = verso il fondo"));
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(ts("Tilt"));
-                                // shown as 0 = level towards the audience, 90 = vertical, more = backwards
-                                let mut el = 90.0 - look.tilt;
-                                let r = ui
-                                    .add(egui::Slider::new(&mut el, tilt_range.0..=tilt_range.1).suffix("°").clamping(egui::SliderClamping::Edits))
-                                    .on_hover_text(ts("0° = fascio orizzontale verso il pubblico, 90° = verticale, oltre 90° verso il fondo; sotto 0° verso terra davanti (fin dove arrivano le teste del gruppo). Per le teste appese 90° = in giù."));
-                                if r.changed() {
-                                    look.tilt = 90.0 - el;
-                                }
-                            });
-                        }
-                        if look.movement != Movement::Still || (look.pan != 0.0 && look.position.is_none()) {
-                            ui.checkbox(&mut look.mirror, ts("⇋ Specchia sinistra / destra"))
-                                .on_hover_text(ts("Le teste a sinistra del palco fanno lo stesso movimento (e lo stesso pan) ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra)"));
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(ts("Sfasamento"));
-                        ui.add(egui::Slider::new(&mut look.spread, 0.0..=1.0).fixed_decimals(2));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(ts("Strobo"));
-                        ui.add(egui::Slider::new(&mut look.strobe, 0.0..=1.0).fixed_decimals(2));
-                    });
-                });
-            }
+            let key = c.time.to_bits();
+            groups_ui(ui, c, &rows, show_all, key);
             if *c != before {
                 edit = Some((before, (c.time, c.name.clone())));
             }
@@ -731,4 +463,302 @@ impl App {
         }
     }
 
+}
+
+/// What the editor of the looks of a scene needs to know about the rig.
+pub struct LookRows {
+    groups: Vec<GroupRow>,
+    /// Saved positions: (id, name).
+    pos_names: Vec<(u32, String)>,
+    /// Groups that have lights, and are not only for hits (blinders, strobes).
+    lit: Vec<usize>,
+}
+
+impl App {
+    pub fn look_rows(&self) -> LookRows {
+        let groups: Vec<GroupRow> = self
+            .project
+            .groups
+            .iter()
+            .map(|g| {
+                let members: Vec<&FixtureInstance> = self.project.fixtures.iter().filter(|f| f.group == g.id).collect();
+                let moving = members.iter().any(|f| self.project.def(&self.catalog, &f.def_id).map(|d| d.kind.is_moving()).unwrap_or(false));
+                let positions = self
+                    .project
+                    .positions
+                    .iter()
+                    .filter(|p| members.iter().any(|f| p.aim(f.id).is_some()))
+                    .map(|p| (p.id, p.name.clone()))
+                    .collect();
+                let gobos = members.iter().find_map(|f| Some(self.project.def(&self.catalog, &f.def_id)?.gobo_choices()).filter(|c| !c.is_empty())).unwrap_or_default().into_iter().map(|c| c.name).collect();
+                let wheel = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb()).map(|d| d.color_wheel.iter().map(|s| s.color).collect::<Vec<_>>()).unwrap_or_default();
+                let defs: Vec<&FixtureDef> = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).collect();
+                let prism = (defs.iter().any(|d| d.has_prism()), defs.iter().any(|d| d.prism_rotates()));
+                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism, tilt_range: tilt_range(&defs) }
+            })
+            .collect();
+        let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
+        // groups that have lights, and are not only for hits (blinders, strobes)
+        let lit: Vec<usize> = self
+            .project
+            .groups
+            .iter()
+            .filter(|g| !matches!(g.kind, GroupKind::Blinders | GroupKind::Strobes) && self.project.fixtures.iter().any(|f| f.group == g.id))
+            .map(|g| g.id as usize)
+            .collect();
+        LookRows { groups, pos_names, lit }
+    }
+}
+
+/// Edits of the whole scene at once: everything on or off, a new proposal of the generator
+/// (`regen`, when there is one) and one colour for all the groups.
+pub fn quick_edits_ui(ui: &mut egui::Ui, c: &mut Cue, rows: &LookRows, regen: Option<&mut bool>) {
+        // quick edits of the whole scene
+        if !c.dark {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(ts("Accendi tutto")).on_hover_text(ts("Tutti i gruppi al 100% (accecatori e strobo restano ai colpi)")).clicked() {
+                    for &g in &rows.lit {
+                        if let Some(l) = c.looks.get_mut(g) {
+                            l.intensity = 1.0;
+                        }
+                    }
+                }
+                if ui.button(ts("Spegni tutto")).clicked() {
+                    for l in c.looks.iter_mut() {
+                        l.intensity = 0.0;
+                    }
+                }
+                if let Some(regen) = regen {
+                    if ui.button(ts("✨ Rigenera")).on_hover_text(ts("Nuova proposta del generatore per questa scena, secondo la parte del brano (ogni clic una variante)")).clicked() {
+                        *regen = true;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(ts("Un colore per tutti:")).color(Color32::GRAY));
+                for col in [[255, 0, 0], [255, 110, 0], [255, 200, 0], [0, 255, 60], [0, 230, 170], [0, 200, 255], [0, 40, 255], [120, 0, 255], [255, 0, 160], [255, 255, 255]] {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+                    ui.painter().rect_filled(r, 3.0, Color32::from_rgb(col[0], col[1], col[2]));
+                    if resp.on_hover_text(ts("Dà questo colore a tutti i gruppi della scena")).clicked() {
+                        for &g in &rows.lit {
+                            if let Some(l) = c.looks.get_mut(g) {
+                                l.colors = vec![col];
+                            }
+                        }
+                    }
+                }
+            });
+        }
+}
+
+/// The look of every group of a scene (colours, effect, gobo, prism, position, movement…).
+/// `key` tells this scene apart from the others (for the confirmations).
+pub fn groups_ui(ui: &mut egui::Ui, c: &mut Cue, rows: &LookRows, show_all: bool, key: u64) {
+        let dark = c.dark;
+        for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism, tilt_range } in rows.groups.iter().filter(|_| !dark) {
+            if *count == 0 && !show_all {
+                continue;
+            }
+            let Some(look) = c.looks.get_mut(*gid as usize) else { continue };
+            let col = look.colors.first().copied().unwrap_or([255, 255, 255]);
+            let title = RichText::new(crate::i18n::t(&format!("{}  ({} fari) — {}%", gname, count, (look.intensity * 100.0) as i32))).color(if look.intensity > 0.01 {
+                c32(col)
+            } else {
+                Color32::GRAY
+            });
+            let g = gid;
+            egui::CollapsingHeader::new(title).id_salt(("grp", *g)).default_open(look.intensity > 0.0 && *count > 0).show(ui, |ui| {
+                // reset of the group, after a second confirmation
+                let ask = egui::Id::new(("reset_grp", key, *g));
+                let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+                ui.horizontal(|ui| {
+                    ui.label(ts("Intensità"));
+                    ui.add(egui::Slider::new(&mut look.intensity, 0.0..=1.0).fixed_decimals(2));
+                    if !asking && ui.small_button("⟲").on_hover_text(ts("Reimposta il gruppo: tutti i valori al predefinito, gruppo spento")).clicked() {
+                        ui.data_mut(|d| d.insert_temp(ask, true));
+                    }
+                });
+                if asking {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(ts("Reimpostare e spegnere questo gruppo?")).color(Color32::from_rgb(255, 190, 90)));
+                        if ui.button(ts("Sì, reimposta")).clicked() {
+                            *look = GroupLook::default();
+                            ui.data_mut(|d| d.remove::<bool>(ask));
+                        }
+                        if ui.button(ts("Annulla")).clicked() {
+                            ui.data_mut(|d| d.remove::<bool>(ask));
+                        }
+                    });
+                }
+                if wheel.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(ts("Colori"));
+                        let mut remove = None;
+                        let n = look.colors.len();
+                        for (k, c) in look.colors.iter_mut().enumerate() {
+                            ui.color_edit_button_srgb(c);
+                            if n > 1 && ui.small_button("×").clicked() {
+                                remove = Some(k);
+                            }
+                        }
+                        if let Some(k) = remove {
+                            look.colors.remove(k);
+                        }
+                        if look.colors.len() < 6 && ui.small_button("+").clicked() {
+                            let last = *look.colors.last().unwrap_or(&[255, 255, 255]);
+                            look.colors.push(last);
+                        }
+                    });
+                }
+                // the colours to pick from: the swatches, or the wheel of the group's spots
+                let palette: &[[u8; 3]] = if wheel.is_empty() { &SWATCHES } else { wheel };
+                ui.horizontal_wrapped(|ui| {
+                    if !wheel.is_empty() {
+                        ui.label(ts("Colori della ruota"));
+                    }
+                    for sw in palette.iter().copied() {
+                        let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+                        ui.painter().rect_filled(r, 3.0, c32(sw));
+                        if look.colors.contains(&sw) && !wheel.is_empty() {
+                            ui.painter().rect_stroke(r.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Outside);
+                        }
+                        if resp.on_hover_text(ts("Clic: usa questo colore · Maiusc+clic: aggiungi")).clicked() {
+                            if ui.input(|i| i.modifiers.shift) {
+                                if !look.colors.contains(&sw) {
+                                    look.colors.push(sw);
+                                }
+                            } else {
+                                look.colors = vec![sw];
+                            }
+                        }
+                    }
+                });
+                if look.colors.len() > 1 {
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Distribuzione colori"));
+                        egui::ComboBox::from_id_salt(("cspread", *g)).selected_text(look.color_spread.label()).width(150.0).show_ui(ui, |ui| {
+                            for s in ColorSpread::ALL {
+                                ui.selectable_value(&mut look.color_spread, s, s.label());
+                            }
+                        })
+                        .response
+                        .on_hover_text(ts("Come i colori vanno ai fari del gruppo, da sinistra a destra: tutti il primo colore, uno dopo l'altro, o simmetrici (esterni col primo colore, interni col secondo)"));
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.label(ts("Effetto"));
+                    egui::ComboBox::from_id_salt(("eff", *g)).selected_text(look.effect.label()).width(150.0).show_ui(ui, |ui| {
+                        for e in Effect::ALL {
+                            ui.selectable_value(&mut look.effect, e, e.label());
+                        }
+                    });
+                });
+                if !matches!(look.effect, Effect::Static | Effect::Off | Effect::Kick | Effect::Snare | Effect::Sparkle) {
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Velocità"));
+                        rate_combo(ui, ("rate", *g), &mut look.rate, &RATES);
+                    });
+                }
+                if *moving || show_all {
+                    if !gobos.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Gobo"));
+                            let cur = match look.gobo {
+                                Some(k) => gobos[k as usize % gobos.len()].clone(),
+                                None => ts("— non gestito —").to_string(),
+                            };
+                            egui::ComboBox::from_id_salt(("gobo", *g)).selected_text(cur).width(150.0).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut look.gobo, None, ts("— non gestito —"));
+                                for (n, name) in gobos.iter().enumerate() {
+                                    let sel = look.gobo.map(|k| k as usize % gobos.len() == n).unwrap_or(false);
+                                    if ui.selectable_label(sel, name).clicked() {
+                                        look.gobo = Some(n as u32);
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(ts("Gobo fisso della ruota dei fari del gruppo (o fascio aperto). I generatori ne scelgono uno a caso per ogni scena. «Non gestito»: il canale resta al valore di riposo."));
+                        });
+                    }
+                    if prism.0 {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut look.prism, ts("Prisma")).on_hover_text(ts("Inserisce il prisma dei fari del gruppo che ce l'hanno (il fascio si moltiplica)."));
+                            if look.prism && prism.1 {
+                                ui.label(ts("Rotazione"));
+                                ui.add(egui::Slider::new(&mut look.prism_rotate, 0.0..=1.0).fixed_decimals(2).custom_formatter(|v, _| if v <= 0.0 { ts("ferma").to_string() } else { format!("{:.0}%", v * 100.0) }))
+                                    .on_hover_text(ts("Velocità di rotazione del prisma: 0 = fermo."));
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Posizione"));
+                        let free = ts("— libera —");
+                        let cur = look.position.and_then(|id| rows.pos_names.iter().find(|p| p.0 == id)).map(|p| p.1.clone()).unwrap_or_else(|| free.to_string());
+                        egui::ComboBox::from_id_salt(("pos", *g))
+                            .selected_text(cur)
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut look.position, None, free);
+                                for (pid, pname) in positions {
+                                    ui.selectable_value(&mut look.position, Some(*pid), pname);
+                                }
+                            })
+                            .response
+                            .on_hover_text(ts("Posizione salvata in «Fari e palco ▸ 🎯 Posizioni» (es. «Cantante»): le teste puntano lì; il movimento scelto si fa attorno a quel punto."));
+                    });
+                    if positions.is_empty() && look.position.is_none() {
+                        ui.label(RichText::new(ts("Nessuna posizione per queste teste: creale in «Fari e palco ▸ 🎯 Posizioni».")).size(10.5).color(Color32::GRAY));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(ts("Movimento"));
+                        egui::ComboBox::from_id_salt(("mv", *g)).selected_text(look.movement.label()).width(150.0).show_ui(ui, |ui| {
+                            for m in Movement::ALL {
+                                ui.selectable_value(&mut look.movement, m, m.label());
+                            }
+                        });
+                    });
+                    if look.movement != Movement::Still {
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Ampiezza"));
+                            ui.add(egui::Slider::new(&mut look.move_size, 0.0..=1.0).fixed_decimals(2));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Ciclo"));
+                            rate_combo(ui, ("mrate", *g), &mut look.move_rate, &MOVE_RATES);
+                        });
+                    }
+                    // with a position the pan and the tilt come from it
+                    if look.position.is_none() {
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Pan"));
+                            ui.add(egui::Slider::new(&mut look.pan, -180.0..=180.0).suffix("°").clamping(egui::SliderClamping::Edits))
+                                .on_hover_text(ts("Direzione delle teste sul palco: 0° = verso il pubblico, ±90° = di lato, ±180° = verso il fondo"));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(ts("Tilt"));
+                            // shown as 0 = level towards the audience, 90 = vertical, more = backwards
+                            let mut el = 90.0 - look.tilt;
+                            let r = ui
+                                .add(egui::Slider::new(&mut el, tilt_range.0..=tilt_range.1).suffix("°").clamping(egui::SliderClamping::Edits))
+                                .on_hover_text(ts("0° = fascio orizzontale verso il pubblico, 90° = verticale, oltre 90° verso il fondo; sotto 0° verso terra davanti (fin dove arrivano le teste del gruppo). Per le teste appese 90° = in giù."));
+                            if r.changed() {
+                                look.tilt = 90.0 - el;
+                            }
+                        });
+                    }
+                    if look.movement != Movement::Still || (look.pan != 0.0 && look.position.is_none()) {
+                        ui.checkbox(&mut look.mirror, ts("⇋ Specchia sinistra / destra"))
+                            .on_hover_text(ts("Le teste a sinistra del palco fanno lo stesso movimento (e lo stesso pan) ma a specchio (es. cerchio verso sinistra mentre a destra va verso destra)"));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.label(ts("Sfasamento"));
+                    ui.add(egui::Slider::new(&mut look.spread, 0.0..=1.0).fixed_decimals(2));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(ts("Strobo"));
+                    ui.add(egui::Slider::new(&mut look.strobe, 0.0..=1.0).fixed_decimals(2));
+                });
+            });
+        }
 }

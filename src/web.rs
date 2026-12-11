@@ -1,12 +1,13 @@
 //! Control web app on the local network, for the rack computer of the live: a page for
-//! phones and tablets with the live status, blackout, master intensity, the MIDI and DMX
+//! phones and tablets with the live status, blackout, front lights, the standard scenes
+//! (fast and slow, over the show when it goes wrong), the MIDI and DMX
 //! connections, the list of the lights with their DMX addresses (to set them on the
 //! fixtures), the orientation of the moving heads, the saved positions of the moving
 //! heads and where the fixtures are on stage (what changes from a concert to the next),
 //! and the test without player. It never edits the songs and their scenes; positions and
 //! fixtures are changed only while the show is not playing.
 //!
-//! What lives in the shared state of the output (transport, blackout, master, DMX status)
+//! What lives in the shared state of the output (transport, blackout, standard scenes, DMX status)
 //! is read and changed here directly, so it works even when the window is not drawing.
 //! Without the admin mode a device shows only the live; the code of the admin mode is checked
 //! here (so it is not in the page), and the device remembers it. The network is trusted (it
@@ -19,7 +20,7 @@
 //! another computer, for the computer in the rack): it asks for the admin code again and is
 //! refused while the show plays.
 
-use crate::live::{lock, SharedHandle, MAX_CUE_NOTE, NOTE_PLAY_FROM_START, NOTE_STOP};
+use crate::live::{lock, SharedHandle, Standard, MAX_CUE_NOTE, NOTE_PLAY_FROM_START, NOTE_STOP};
 use crate::model::{PanHome, Project};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -280,7 +281,11 @@ pub fn state(shared: &SharedHandle, web: &WebHandle) -> Value {
         "blackout": s.blackout,
         "front": s.front,
         "front_count": s.project.fixtures.iter().filter(|f| s.project.group_kind(f.group) == crate::model::GroupKind::FrontWash).count(),
-        "master": s.master,
+        "standard": match s.standard {
+            Some(Standard::Fast) => json!("fast"),
+            Some(Standard::Slow) => json!("slow"),
+            None => Value::Null,
+        },
         "dmx_on": s.dmx.port.is_some(),
         "dmx_ok": s.dmx_status.starts_with("Collegato"),
         "dmx_status": crate::i18n::t(&s.dmx_status),
@@ -361,12 +366,15 @@ fn command(v: &Value, shared: &SharedHandle, web: &WebHandle) -> Result<(), Stri
                 s.blackout = false;
             }
         }
-        "master" => {
-            let m = v.get("value").and_then(|x| x.as_f64()).ok_or("value missing")?.clamp(0.0, 1.0) as f32;
-            let mut s = lock(shared);
-            s.master = m;
-            // picked up by the window into the project, like the CC7 of a pedal
-            s.pending_master = Some(m);
+        // a standard scene over the show (null: off), e.g. a song that ends differently
+        "standard" => {
+            let which = match v.get("which").and_then(|x| x.as_str()) {
+                Some("fast") => Some(Standard::Fast),
+                Some("slow") => Some(Standard::Slow),
+                None => None,
+                Some(o) => return Err(format!("standard {o}")),
+            };
+            lock(shared).set_standard(which);
         }
         "identify" => {
             let id = get_u32(v, "id")?;
@@ -446,10 +454,27 @@ mod tests {
         assert!(lock(&shared).front && !lock(&shared).blackout, "the front lights end the blackout");
         post(port, r#"{"cmd":"front","on":false}"#);
         assert!(!lock(&shared).front);
+        // the standard scenes: one at a time, they end the blackout
         post(port, r#"{"cmd":"blackout","on":true}"#);
-        post(port, r#"{"cmd":"master","value":0.5}"#);
-        assert_eq!(lock(&shared).master, 0.5);
-        assert_eq!(lock(&shared).pending_master, Some(0.5));
+        post(port, r#"{"cmd":"standard","which":"fast"}"#);
+        assert_eq!(lock(&shared).standard, Some(Standard::Fast));
+        assert!(!lock(&shared).blackout);
+        post(port, r#"{"cmd":"standard","which":"slow"}"#);
+        assert_eq!(lock(&shared).standard, Some(Standard::Slow));
+        let st = http(port, "GET /api/state HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assert!(st.contains(r#""standard":"slow""#), "{st}");
+        post(port, r#"{"cmd":"standard","which":null}"#);
+        assert_eq!(lock(&shared).standard, None);
+        assert!(post(port, r#"{"cmd":"standard","which":"medium"}"#).starts_with("HTTP/1.1 400"));
+        // the master intensity is not changed from the page
+        assert!(post(port, r#"{"cmd":"master","value":0.5}"#).starts_with("HTTP/1.1 400"));
+        // a song that starts from its beginning ends the standard scene
+        post(port, r#"{"cmd":"standard","which":"fast"}"#);
+        post(port, r#"{"cmd":"test_start","song":0}"#);
+        lock(&shared).out_levels();
+        assert_eq!(lock(&shared).standard, None);
+        post(port, r#"{"cmd":"test_stop"}"#);
+        lock(&shared).out_levels();
         // test without player: scene 1 of the song = the time of that scene, playing
         post(port, r#"{"cmd":"test_scene","song":0,"scene":1}"#);
         {
@@ -463,6 +488,7 @@ mod tests {
         assert_eq!(v["project"], "Prova");
         assert_eq!(v["live"]["scene"]["name"], "Ritornello");
         assert_eq!(v["live"]["blackout"], false, "a scene note ends the blackout");
+        assert_eq!(v["live"]["standard"], Value::Null);
         // window commands are queued
         post(port, r#"{"cmd":"calib_answer","dir":"Right"}"#);
         post(port, r#"{"cmd":"save","mode":"new","name":"Tour"}"#);

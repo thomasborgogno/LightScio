@@ -73,6 +73,12 @@ pub struct Settings {
     /// Code that turns on the admin mode of the control web app on a device (connections,
     /// lights, stage, test without player); without it the page shows only the live.
     pub web_code: String,
+    /// The standard scenes of the control web app (fast and slow, lit over the show when it
+    /// goes wrong) as edited here; none: made by the rules of the automatic show for the rig.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standard_fast: Option<Cue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standard_slow: Option<Cue>,
 }
 
 impl Default for Settings {
@@ -91,6 +97,8 @@ impl Default for Settings {
             web_remote: false,
             web_port: crate::web::DEFAULT_PORT,
             web_code: crate::web::new_code(),
+            standard_fast: None,
+            standard_slow: None,
         }
     }
 }

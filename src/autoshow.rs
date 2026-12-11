@@ -508,6 +508,37 @@ pub fn scene_looks(song: &Song, layout: &Layout, t: f64, salt: u64) -> Vec<Group
     layout.looks(&section_looks(kind, i, &pals, (salt % 6) as usize, dance), rnd(salt, 99), &pals)
 }
 
+/// A standard scene of the web app as a song of one scene, for any song: the one edited in
+/// the settings of the project, or else `standard_cue`.
+pub fn standard_song(p: &Project, catalog: &[FixtureDef], fast: bool) -> Song {
+    let edited = if fast { &p.settings.standard_fast } else { &p.settings.standard_slow };
+    let mut cue = edited.clone().unwrap_or_else(|| standard_cue(p, catalog, fast, 0));
+    // one scene that lasts as long as it is on
+    (cue.time, cue.fade, cue.fade_out, cue.dark) = (0.0, 0.0, 0.0, false);
+    cue.fix(p.look_slots());
+    let mut song = Song::new(&cue.name, 0);
+    song.cues.push(cue);
+    song
+}
+
+/// A standard scene made by the rules: `fast` an energetic chorus in warm colours with the
+/// heads moving wide, otherwise a calm verse in cold colours with slow movements. Always the
+/// same for the same rig and `salt` (0: the one used until it is edited; others: variations).
+pub fn standard_cue(p: &Project, catalog: &[FixtureDef], fast: bool, salt: u64) -> Cue {
+    let name = if fast { crate::i18n::ts("Standard veloce") } else { crate::i18n::ts("Standard lenta") };
+    let mut song = Song::new(name, 0);
+    song.mood = if fast { ColorMood::Warm } else { ColorMood::Cold };
+    let pals = palettes(&song);
+    // (part, intensity, variation): the slow one keeps both groups of heads on
+    let (kind, i, var) = if fast { (SectionKind::Chorus, 0.85, 0) } else { (SectionKind::Verse, 0.4, 2) };
+    let var = if salt == 0 { var } else { (rnd(salt, 5) % 6) as usize };
+    let mut cue = Cue::blank(0.0, name);
+    cue.fade = 0.0;
+    cue.looks = Layout::of(p, catalog).looks(&section_looks(kind, i, &pals, var, false), if salt == 0 { 7 } else { rnd(salt, 6) }, &pals);
+    cue.fix(p.look_slots());
+    cue
+}
+
 /// Build the whole show (cues + hits) from the analysis with built-in rules.
 /// Saved positions are never used: recalling them is up to the user.
 pub fn generate(song: &Song, layout: &Layout) -> (Vec<Cue>, Vec<Hit>) {

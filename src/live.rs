@@ -87,6 +87,16 @@ pub struct DmxConfig {
 
 /// Seconds the blackout and the front lights take to come and go.
 pub const OUT_FADE: f32 = 0.5;
+/// Seconds a standard scene takes to come over the show and to go.
+pub const STANDARD_FADE: f32 = 1.0;
+
+/// The standard scenes of the web app: one for any song, lit over the show when the show
+/// goes wrong (a song that ends differently from the backing track…).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standard {
+    Fast,
+    Slow,
+}
 
 pub struct Shared {
     pub project: Arc<Project>,
@@ -98,6 +108,13 @@ pub struct Shared {
     /// How far the blackout and the front lights are (0..1 each), and when that was: they
     /// follow `blackout` and `front` in `OUT_FADE` seconds.
     pub fade: (f32, f32, Instant),
+    /// The standard scene asked.
+    pub standard: Option<Standard>,
+    /// When the standard scene was last switched on: its effects and movements start there.
+    pub standard_since: Instant,
+    /// The standard scene shown and how far it is (0..1): it follows `standard` in
+    /// `STANDARD_FADE` seconds (from one to the other: the first goes, then the second comes).
+    pub standard_out: (Standard, f32, Instant),
     /// Playing, and which song, at the last look (see `out_levels`).
     pub play_seen: (bool, usize),
     pub identify: Option<(Vec<u32>, Instant)>,
@@ -134,6 +151,9 @@ impl Shared {
             blackout: false,
             front: false,
             fade: (0.0, 0.0, Instant::now()),
+            standard: None,
+            standard_since: Instant::now(),
+            standard_out: (Standard::Fast, 0.0, Instant::now()),
             play_seen: (false, 0),
             identify: None,
             universe: [0; 512],
@@ -151,9 +171,10 @@ impl Shared {
             lab: None,
         }))
     }
-    /// Blackout and front lights now (0..1 each), moving towards what is asked.
-    /// A song that starts playing ends the blackout (by MIDI, from the computer, from the
-    /// test of the web app); the same song going on after a pause leaves it.
+    /// Blackout and front lights now (0..1 each), moving towards what is asked; the
+    /// standard scene too (`standard_out`).
+    /// A song that starts playing ends the blackout and the standard scene (by MIDI, from the
+    /// computer, from the test of the web app); the same song going on after a pause leaves them.
     pub fn out_levels(&mut self) -> (f32, f32) {
         let seen = (self.transport.playing, self.transport.song);
         if seen.0 && (!self.play_seen.0 || seen.1 != self.play_seen.1) {
@@ -162,13 +183,48 @@ impl Shared {
                 self.blackout = false;
                 self.log("Inizia un brano → blackout OFF".into());
             }
+            if !resumed && self.standard.is_some() {
+                self.standard = None;
+                self.log("Inizia un brano → scena standard OFF".into());
+            }
         }
+        let (kind, level, at) = self.standard_out;
+        let now = Instant::now();
+        let step = now.saturating_duration_since(at).as_secs_f32() / STANDARD_FADE;
+        self.standard_out = match self.standard {
+            Some(want) if want == kind => (want, (level + step).min(1.0), now),
+            // the other one is gone: this one comes, from the start of its movements
+            Some(want) if level <= 0.0 => {
+                self.standard_since = now;
+                (want, step.min(1.0), now)
+            }
+            _ => (kind, (level - step).max(0.0), now),
+        };
         self.play_seen = seen;
         let now = Instant::now();
         let step = now.saturating_duration_since(self.fade.2).as_secs_f32() / OUT_FADE;
         let go = |v: f32, on: bool| if on { (v + step).min(1.0) } else { (v - step).max(0.0) };
         self.fade = (go(self.fade.0, self.blackout), go(self.fade.1, self.front), now);
         (self.fade.0, self.fade.1)
+    }
+
+    /// Switch a standard scene on (it ends the blackout: it is there to light the stage) or off.
+    pub fn set_standard(&mut self, standard: Option<Standard>) {
+        if standard.is_some() && standard != self.standard {
+            self.blackout = false;
+            // a scene that comes from dark starts its movements (another one still fading out
+            // keeps its own: the new one restarts them when it comes, see `out_levels`)
+            if self.standard_out.1 <= 0.0 {
+                self.standard_since = Instant::now();
+            }
+        }
+        self.standard = standard;
+    }
+
+    /// The standard scene now, if one is shown: (which, how far 0..1, seconds since it started).
+    pub fn standard_now(&self) -> Option<(Standard, f32, f64)> {
+        let (kind, level, _) = self.standard_out;
+        (level > 0.0).then(|| (kind, level, self.standard_since.elapsed().as_secs_f64()))
     }
 
     pub fn log(&mut self, s: String) {

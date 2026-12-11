@@ -67,7 +67,7 @@ pub fn spawn(shared: SharedHandle) {
             let mut retry_at = Instant::now();
             loop {
                 let frame_start = Instant::now();
-                let (project, t, song_idx, (blackout, master, front), identify, want, fps, test, manual, aims, lab) = {
+                let (project, t, song_idx, (blackout, master, front), identify, want, fps, test, manual, aims, lab, standard) = {
                     let mut s = crate::live::lock(&shared);
                     let (bo, fr) = s.out_levels();
                     let ident = match &s.identify {
@@ -90,6 +90,7 @@ pub fn spawn(shared: SharedHandle) {
                         s.manual.clone(),
                         s.aim_preview.clone(),
                         s.lab.clone(),
+                        s.standard_now(),
                     )
                 };
                 let song = project.songs.get(song_idx);
@@ -105,6 +106,10 @@ pub fn spawn(shared: SharedHandle) {
                     identify,
                     master,
                 });
+                if let (true, Some((kind, level, since))) = (lit_front, standard) {
+                    let song = crate::autoshow::standard_song(&project, &catalog, kind == crate::live::Standard::Fast);
+                    engine::apply_standard(&project, &catalog, &mut frame, &song, since, level, master);
+                }
                 if lit_front {
                     engine::apply_front(&project, &catalog, &mut frame, front);
                 }

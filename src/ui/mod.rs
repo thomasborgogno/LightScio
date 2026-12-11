@@ -20,6 +20,7 @@ pub mod show;
 pub mod inspector;
 pub mod lab;
 pub mod songs;
+pub mod standard;
 pub mod stage;
 pub mod timeline;
 pub mod topbar;

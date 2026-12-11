@@ -120,6 +120,10 @@ pub struct App {
     pub stage_mode: StageMode,
     pub undo: Vec<(usize, Song)>,
     pub show_all_groups: bool,
+    /// The editor of the standard scenes is open: on the fast one (true) or the slow one.
+    pub standard_edit: Option<bool>,
+    /// A standard scene was lit from its editor to try it (switched off when it closes).
+    pub standard_trying: bool,
     pub test_all: bool,
     pub states: Vec<FxState>,
     pub bpb_for_analysis: u32,
@@ -388,6 +392,8 @@ impl App {
             stage_mode: StageMode::Perspective,
             undo: vec![],
             show_all_groups: false,
+            standard_edit: None,
+            standard_trying: false,
             test_all: false,
             states: vec![],
             bpb_for_analysis: 4,
@@ -920,7 +926,7 @@ impl App {
 
     pub fn compute_states(&mut self) {
         let t = self.now();
-        let ((blackout, master, front), identify, shown_song) = self
+        let ((blackout, master, front), identify, shown_song, standard) = self
             .shared
             .lock()
             .map(|mut s| {
@@ -929,13 +935,14 @@ impl App {
                     engine::out_mix(s.master, bo, fr),
                     s.identify.clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|x| x.0),
                     s.transport.song,
+                    s.standard_now(),
                 )
             })
-            .unwrap_or(((false, self.project.settings.master, 0.0), None, self.song));
+            .unwrap_or(((false, self.project.settings.master, 0.0), None, self.song, None));
         // blackout and "identify" win over the hand-set channels (as on the DMX output)
         let plain = !blackout && identify.is_none();
         let lit_front = identify.is_none();
-        self.states = engine::render(&engine::RenderInput {
+        let mut frame = engine::render_frame(&engine::RenderInput {
             project: &self.project,
             catalog: &self.catalog,
             song: self.project.songs.get(shown_song),
@@ -944,6 +951,11 @@ impl App {
             identify,
             master,
         });
+        if let (true, Some((kind, level, since))) = (lit_front, standard) {
+            let song = crate::autoshow::standard_song(&self.project, &self.catalog, kind == crate::live::Standard::Fast);
+            engine::apply_standard(&self.project, &self.catalog, &mut frame, &song, since, level, master);
+        }
+        self.states = frame.states;
         if lit_front {
             engine::apply_front_states(&self.project, &mut self.states, front);
         }
@@ -1067,6 +1079,7 @@ impl eframe::App for App {
         self.ui_fixture_info(ctx);
         self.ui_lab(ctx);
         self.ui_prefs(ctx);
+        self.ui_standard(ctx);
         self.poll_update(ctx);
         self.auto_live_tick();
         self.sync_manual(&manual_before);

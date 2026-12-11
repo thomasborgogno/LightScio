@@ -926,14 +926,14 @@ Salvato in «{}» ||| Saved in "{0}"
  · All'accensione si aprirà ancora «{}» |||  · At start-up the computer will still open "{0}"
 Controllo da telefono o tablet ||| Control from phone or tablet
 Attiva la web app di controllo in rete locale ||| Turn on the control web app on the local network
-Una pagina per telefono e tablet sulla stessa rete: stato, blackout, intensità generale, MIDI e DMX, indirizzi dei fari, orientamento delle teste, posizioni delle teste e fari sul palco (a show fermo), prova senza player. Non modifica brani e scene. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo). ||| A page for phones and tablets on the same network: status, blackout, master intensity, MIDI and DMX, fixture addresses, moving-head orientation, moving-head positions and fixtures on stage (while the show is stopped), test without player. It does not edit songs and scenes. It comes back on every time this show is opened (save the project to remember it).
+Una pagina per telefono e tablet sulla stessa rete: stato, blackout, luci frontali, scene standard, MIDI e DMX, indirizzi dei fari, orientamento delle teste, posizioni delle teste e fari sul palco (a show fermo), prova senza player. Non modifica brani e scene. Si riattiva a ogni apertura di questo show (salva il progetto per ricordarlo). ||| A page for phones and tablets on the same network: status, blackout, front lights, standard scenes, MIDI and DMX, fixture addresses, moving-head orientation, moving-head positions and fixtures on stage (while the show is stopped), test without player. It does not edit songs and scenes. It comes back on every time this show is opened (save the project to remember it).
 Apri dal browser di un telefono o tablet sulla stessa rete: ||| Open from the browser of a phone or tablet on the same network:
 Copia ||| Copy
 Codice admin ||| Admin code
 💡 Frontali ||| 💡 Front lights
 I fari del gruppo «Wash frontale» in bianco sopra lo show, per fare luce su chi parla tra un brano e l'altro (accenderli toglie il blackout) ||| The lights of the "Front wash" group in white over the show, to light whoever talks between songs (turning them on ends the blackout)
 Nel progetto non ci sono fari nel gruppo «Wash frontale» ||| The project has no lights in the "Front wash" group
-Senza questo codice un telefono vede solo il Live (stato, blackout, intensità). Col codice, sul telefono si attiva la modalità admin: collegamenti, fari, palco e prova senza player. Solo cifre; vuoto = nessun codice. Si salva col progetto. ||| Without this code a phone sees only the Live (status, blackout, intensity). With the code, the admin mode turns on on the phone: connections, lights, stage and test without player. Digits only; empty = no code. It is saved with the project.
+Senza questo codice un telefono vede solo il Live (stato, blackout, luci frontali, scene standard). Col codice, sul telefono si attiva la modalità admin: collegamenti, fari, palco e prova senza player. Solo cifre; vuoto = nessun codice. Si salva col progetto. ||| Without this code a phone sees only the Live (status, blackout, front lights, standard scenes). With the code, the admin mode turns on on the phone: connections, lights, stage and test without player. Digits only; empty = no code. It is saved with the project.
 Nessun dispositivo collegato ||| No device connected
 1 dispositivo collegato ||| 1 device connected
 {} dispositivi collegati ||| {0} devices connected
@@ -1144,3 +1144,22 @@ Niente ||| Nothing
 Scrivi il nome del nuovo faro ||| Write the name of the new fixture
 Il file ottenuto non ha modi DMX utilizzabili ||| The resulting file has no usable DMX modes
 tra «{}» e «{}» ||| between “{0}” and “{1}”
+# standard scenes
+Inizia un brano → scena standard OFF ||| A song starts → standard scene OFF
+Standard veloce ||| Fast standard
+Standard lenta ||| Slow standard
+Scene standard ||| Standard scenes
+⚡ Veloce ||| ⚡ Fast
+🌙 Lenta ||| 🌙 Slow
+✏ Veloce… ||| ✏ Fast…
+✏ Lenta… ||| ✏ Slow…
+Modifica la scena standard veloce ||| Edit the fast standard scene
+Modifica la scena standard lenta ||| Edit the slow standard scene
+Le scene che la web app accende al posto dello show quando qualcosa va storto (ad es. un brano che finisce diversamente dal previsto). Valgono per tutti i brani e restano accese finché non le spegni o non parte il brano successivo. ||| The scenes the web app lights instead of the show when something goes wrong (e.g. a song that ends differently than planned). They are the same for every song and stay on until you switch them off or the next song starts.
+Personalizzata ||| Custom
+⟲ Torna all'automatica ||| ⟲ Back to automatic
+Dimentica le modifiche: la scena torna quella fatta dalle regole per i fari del progetto ||| Forget the changes: the scene goes back to the one made by the rules for the project's lights
+Automatica: fatta dalle regole dello show automatico per i fari del progetto. Modificala qui sotto per personalizzarla. ||| Automatic: made by the rules of the automatic show for the project's lights. Edit it below to customise it.
+👁 Accendi per provare ||| 👁 Light it to try
+Accende questa scena sopra lo show (anche sull'uscita DMX), come il pulsante della web app ||| Lights this scene over the show (also on the DMX output), like the button of the web app
+Effetti e movimenti vanno a 120 BPM (1 battito = mezzo secondo). ||| Effects and movements run at 120 BPM (1 beat = half a second).

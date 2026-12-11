@@ -250,6 +250,7 @@ pub struct Frame {
     pub exact: Manual,
 }
 
+#[cfg(test)]
 pub fn render(inp: &RenderInput) -> Vec<FxState> {
     render_frame(inp).states
 }
@@ -517,6 +518,23 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
         }
     }
     Frame { states: out, exact }
+}
+
+/// A standard scene (`autoshow::standard_song`) over the show, `level` 0..1 (while it fades),
+/// `t` seconds since it started. Once it is mostly there the channels the show sets by hand
+/// give way to it.
+pub fn apply_standard(p: &Project, catalog: &[FixtureDef], frame: &mut Frame, standard: &Song, t: f64, level: f32, master: f32) {
+    if level <= 0.0 {
+        return;
+    }
+    let st = render_frame(&RenderInput { project: p, catalog, song: Some(standard), t, blackout: false, identify: None, master });
+    let k = level.clamp(0.0, 1.0);
+    for (a, b) in frame.states.iter_mut().zip(&st.states) {
+        *a = FxState::lerp(a, b, k);
+    }
+    if k >= 0.5 {
+        frame.exact = st.exact;
+    }
 }
 
 /// What the output does with the blackout and the front lights at their levels (0..1, while
@@ -1364,6 +1382,62 @@ mod tests {
         assert_eq!(dark(1.0, 1.0, 1.0)[0].dim, 0.0, "the blackout wins");
         assert_eq!(out_mix(0.8, 0.25, 0.0), (false, 0.6, 0.0));
         assert!(out_mix(0.8, 1.0, 0.0).0);
+    }
+
+    #[test]
+    fn the_standard_scenes_come_over_the_show_one_at_a_time() {
+        use crate::live::Standard;
+        let mut p = Project::default();
+        crate::demo::demo_rig(&mut p);
+        let cat = crate::catalog::builtin();
+        let back = |secs: f32| std::time::Instant::now() - std::time::Duration::from_secs_f32(secs);
+        // both light the stage, with no song at all, and they differ
+        let lit = |fast: bool, level: f32| {
+            let song = crate::autoshow::standard_song(&p, &cat, fast);
+            let mut f = render_frame(&RenderInput { project: &p, catalog: &cat, song: None, t: 0.0, blackout: false, identify: None, master: 1.0 });
+            apply_standard(&p, &cat, &mut f, &song, 3.0, level, 1.0);
+            f.states
+        };
+        let (fast, slow, half) = (lit(true, 1.0), lit(false, 1.0), lit(true, 0.5));
+        assert!(fast.iter().filter(|s| s.dim > 0.5).count() >= 4 && slow.iter().any(|s| s.dim > 0.3));
+        assert_ne!(fast, slow);
+        assert!(fast.iter().zip(&half).all(|(a, b)| (a.dim * 0.5 - b.dim).abs() < 1e-4), "half way through its fade");
+        assert!(lit(true, 0.0).iter().all(|s| s.dim == 0.0));
+        // edited in the settings: that one, kept in the file; the automatic one otherwise
+        let auto = crate::autoshow::standard_song(&p, &cat, false).cues[0].clone();
+        assert_eq!(auto, crate::autoshow::standard_cue(&p, &cat, false, 0), "always the same");
+        let mut mine = auto.clone();
+        mine.looks.iter_mut().for_each(|l| l.intensity = 0.0);
+        mine.time = 12.0;
+        let mut q = p.clone();
+        q.settings.standard_slow = Some(mine);
+        let q: Project = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+        let song = crate::autoshow::standard_song(&q, &cat, false);
+        assert!(song.cues.len() == 1 && song.cues[0].time == 0.0 && song.cues[0].looks.iter().all(|l| l.intensity == 0.0));
+        assert_eq!(crate::autoshow::standard_song(&q, &cat, true).cues[0], crate::autoshow::standard_cue(&q, &cat, true, 0));
+        // the fade: from one to the other, the first one goes first
+        let shared = crate::live::Shared::new(Project::default());
+        let mut s = crate::live::lock(&shared);
+        s.blackout = true;
+        s.set_standard(Some(Standard::Fast));
+        assert!(!s.blackout, "it is there to light the stage");
+        s.standard_out.2 = back(0.5);
+        s.out_levels();
+        let (k, level, _) = s.standard_now().unwrap();
+        assert!(k == Standard::Fast && (level - 0.5).abs() < 0.05, "{level}");
+        s.set_standard(Some(Standard::Slow));
+        s.standard_out.2 = back(0.25);
+        s.out_levels();
+        assert!(matches!(s.standard_now(), Some((Standard::Fast, l, _)) if l < 0.3));
+        s.standard_out.2 = back(0.3);
+        s.out_levels();
+        s.standard_out.2 = back(0.5);
+        s.out_levels();
+        assert!(matches!(s.standard_now(), Some((Standard::Slow, l, t)) if l > 0.4 && t < 1.0));
+        s.set_standard(None);
+        s.standard_out.2 = back(2.0);
+        s.out_levels();
+        assert_eq!(s.standard_now(), None);
     }
 
     #[test]

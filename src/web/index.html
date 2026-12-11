@@ -53,6 +53,8 @@ label.field { display: grid; gap: 4px; font-size: 13px; color: var(--dim); }
 #blackout.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 #frontOn, #frontOff { min-height: 60px; font-size: 17px; }
 #frontOn.on { background: #fff; color: #111; border-color: #fff; }
+#stdFast, #stdSlow, #stdOff { min-height: 60px; font-size: 17px; }
+#stdFast.on, #stdSlow.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 input[type=file] { font: inherit; color: var(--text); width: 100%; }
 input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); }
 .big-val { font: 700 20px ui-monospace, Menlo, monospace; min-width: 64px; text-align: right; }
@@ -160,8 +162,13 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
     </div>
     <button id="blackout" class="wide">BLACKOUT</button>
     <div class="card wide">
-      <h2 data-t>Intensità generale</h2>
-      <div class="row"><input class="grow" type="range" id="master" min="0" max="100" step="1"><span class="big-val" id="masterVal">100%</span></div>
+      <h2 data-t>Scena standard</h2>
+      <div class="row">
+        <button class="grow" id="stdFast" data-t>⚡ Veloce</button>
+        <button class="grow" id="stdSlow" data-t>🌙 Lenta</button>
+      </div>
+      <button id="stdOff" data-t>Torna allo show</button>
+      <div class="muted" data-t>Al posto dello show, per qualsiasi brano: se un brano finisce diversamente dal previsto. Si spegne da sola quando parte il brano successivo.</div>
     </div>
   </section>
 
@@ -343,7 +350,9 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
 "use strict";
 const EN = {
   "Collegamento con LightSciò perso: riprovo…": "Connection to LightSciò lost: retrying…",
-  "Intensità generale": "Master intensity", "Ingresso MIDI": "MIDI input", "Uscita DMX": "DMX output", "Porta": "Port",
+  "Scena standard": "Standard scene", "⚡ Veloce": "⚡ Fast", "🌙 Lenta": "🌙 Slow", "Torna allo show": "Back to the show",
+  "Al posto dello show, per qualsiasi brano: se un brano finisce diversamente dal previsto. Si spegne da sola quando parte il brano successivo.": "Instead of the show, for any song: when a song ends differently than planned. It switches off by itself when the next song starts.",
+  "Ingresso MIDI": "MIDI input", "Uscita DMX": "DMX output", "Porta": "Port",
   "Canale MIDI": "MIDI channel", "Interfaccia USB-DMX Open DMX / FTDI": "Open DMX / FTDI USB-DMX interface", "Indirizzi da impostare sui fari": "Addresses to set on the fixtures",
   "Orientamento teste mobili": "Moving-head orientation",
   "Se lo show punta di lato (ad es. teste montate col display verso il pubblico), le teste si accendono in due posizioni e tu dici dove puntano.": "If the show points sideways (e.g. heads mounted with the display towards the audience), the heads light up in two positions and you say where they point.",
@@ -415,7 +424,7 @@ function translateStatic() {
   document.querySelectorAll("[data-tp]").forEach(el => { if (!ITA.has(el)) ITA.set(el, el.placeholder); el.placeholder = T(ITA.get(el)); });
 }
 
-let S = null, lastMsg = null, busy = false, dragging = false;
+let S = null, lastMsg = null, busy = false;
 async function cmd(body, quiet) {
   try {
     const r = await fetch("/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -467,7 +476,9 @@ function render() {
   $("frontOn").disabled = !hasFront;
   $("frontOff").disabled = !hasFront && !L.front;
   $("frontNone").style.display = hasFront ? "none" : "";
-  if (!dragging && L.master != null) { $("master").value = Math.round(L.master * 100); $("masterVal").textContent = Math.round(L.master * 100) + "%"; }
+  $("stdFast").classList.toggle("on", L.standard === "fast");
+  $("stdSlow").classList.toggle("on", L.standard === "slow");
+  $("stdOff").disabled = !L.standard;
   // MIDI
   $("midiStatus").textContent = M.connected ? T("In ascolto su {}", M.port) : (M.error || T("Non in ascolto"));
   fill($("midiPort"), (M.ports || []).map(p => [p, p]), M.connected ? M.port : M.choice);
@@ -753,12 +764,11 @@ $("blackout").onclick = () => cmd({ cmd: "blackout", on: !(S && S.live && S.live
 $("boOff").onclick = () => cmd({ cmd: "blackout", on: false });
 $("frontOn").onclick = () => cmd({ cmd: "front", on: true });
 $("frontOff").onclick = () => cmd({ cmd: "front", on: false });
-let masterTimer;
-$("master").oninput = e => {
-  dragging = true; $("masterVal").textContent = e.target.value + "%";
-  clearTimeout(masterTimer); masterTimer = setTimeout(() => cmd({ cmd: "master", value: e.target.value / 100 }, true), 60);
-};
-$("master").onchange = e => { cmd({ cmd: "master", value: e.target.value / 100 }); setTimeout(() => dragging = false, 400); };
+// a standard scene: the same button again switches it off
+const std = which => cmd({ cmd: "standard", which: S && S.live && S.live.standard === which ? null : which });
+$("stdFast").onclick = () => std("fast");
+$("stdSlow").onclick = () => std("slow");
+$("stdOff").onclick = () => cmd({ cmd: "standard", which: null });
 // connections
 document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => cmd({ cmd: b.dataset.cmd }));
 for (const id of ["midiPort", "dmxPort"]) $(id).onchange = () => $(id).dataset.user = "1";
