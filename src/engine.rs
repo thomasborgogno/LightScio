@@ -357,12 +357,14 @@ pub fn render_frame(inp: &RenderInput) -> Frame {
     let off = GroupLook::default();
     let lit = |cue: &Cue, t: f64| -> Vec<FxState> {
         let beat = ana.map(|a| a.beat_at(t)).unwrap_or(t * 2.0);
+        // the automatic groups take their look from the programmed ones
+        let looks = crate::follow::scene_looks(p, inp.catalog, cue);
         let mut v: Vec<FxState> = p
             .fixtures
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let look = cue.looks.get(f.group as usize).unwrap_or(&off);
+                let look = looks.get(f.group as usize).unwrap_or(&off);
                 let def = p.def(inp.catalog, &f.def_id);
                 let aim = look.position.and_then(|id| p.position(id)).and_then(|x| x.aim(f.id));
                 look_state(look, def, f, pos[i].0, pos[i].1, beat, t, ana, aim)

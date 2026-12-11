@@ -464,6 +464,20 @@ impl App {
         });
     }
 
+    /// Every frame: lights put in a group that no scene lights make it automatic
+    /// (see `Project::settle_scene_modes`), and the user is told.
+    pub fn settle_scene_modes(&mut self) {
+        let auto = self.project.settle_scene_modes();
+        if auto.is_empty() {
+            return;
+        }
+        let names: Vec<String> = auto.iter().filter_map(|id| self.project.group(*id)).map(|g| format!("«{}»", g.label())).collect();
+        self.status = t(&format!(
+            "Nessuna scena accendeva {}: ora segue le scene in automatico (si cambia in Fari e palco › Gruppi › Nelle scene).",
+            names.join(", ")
+        ));
+    }
+
     /// Create, rename and delete the groups the show is programmed on.
     fn groups_editor(&mut self, ui: &mut egui::Ui) {
         ui.label(
@@ -471,10 +485,16 @@ impl App {
                 .size(10.5)
                 .color(Color32::GRAY),
         );
+        ui.label(
+            RichText::new(ts("«Nelle scene»: un gruppo automatico prende in ogni scena la luce dagli altri gruppi (la luce frontale, gli stessi colori o colori abbinati), così i fari aggiunti in un locale funzionano con lo show già programmato."))
+                .size(10.5)
+                .color(Color32::GRAY),
+        );
         let counts: Vec<usize> = self.project.groups.iter().map(|g| self.project.fixtures.iter().filter(|f| f.group == g.id).count()).collect();
         let mut remove = None;
         let mut select = None;
-        egui::Grid::new("groups_grid").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
+        let mut set_mode = None;
+        egui::Grid::new("groups_grid").num_columns(5).spacing([6.0, 4.0]).show(ui, |ui| {
             for (g, n) in self.project.groups.iter_mut().zip(&counts) {
                 ui.add(egui::TextEdit::singleline(&mut g.name).hint_text(g.kind.label()).desired_width(130.0));
                 egui::ComboBox::from_id_salt(("gkind", g.id))
@@ -487,6 +507,20 @@ impl App {
                     })
                     .response
                     .on_hover_text(ts("Tipo del gruppo: come lo usano i generatori automatici e i colpi"));
+                let cur = g.scenes;
+                egui::ComboBox::from_id_salt(("gscenes", g.id))
+                    .width(170.0)
+                    .selected_text(cur.label())
+                    .show_ui(ui, |ui| {
+                        for m in SceneMode::CHOICES {
+                            let on = cur == m || (cur == SceneMode::Unset && m == SceneMode::Programmed);
+                            if ui.selectable_label(on, m.label()).clicked() && !on {
+                                set_mode = Some((g.id, m));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(ts("Nelle scene: programmato scena per scena, o automatico (segue l'intensità e i colori degli altri gruppi in ogni scena, anche quando li cambi)"));
                 if ui.small_button(t(&format!("{} fari", n))).on_hover_text(ts("Seleziona i fari del gruppo")).clicked() {
                     select = Some(g.id);
                 }
@@ -524,6 +558,16 @@ impl App {
                 }
             }
             self.status = ts("Gruppo creato: dagli un nome e scegli il tipo. Nelle scene ha i suoi colori, effetti e movimenti.").into();
+        }
+        if let Some((id, mode)) = set_mode {
+            self.push_undo();
+            if mode == SceneMode::Programmed {
+                // from automatic: the scenes start from the light it had
+                crate::follow::bake(&mut self.project, &self.catalog, id);
+                self.status = ts("Gruppo programmato: nelle scene ha la luce che aveva in automatico, da cambiare scena per scena.").into();
+            } else if let Some(g) = self.project.groups.iter_mut().find(|g| g.id == id) {
+                g.scenes = mode;
+            }
         }
         if let Some(id) = remove {
             self.project.remove_group(id);

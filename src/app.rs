@@ -1085,6 +1085,7 @@ impl eframe::App for App {
         self.sync_manual(&manual_before);
         self.web_tick(ctx);
         self.follow_rig_moves();
+        self.settle_scene_modes();
         self.sync_aim_preview();
         let busy = self.is_playing() || !self.jobs.is_empty() || self.midi.conn.is_some();
         if busy {

@@ -1177,3 +1177,13 @@ Sincronia: marcatori di tempo (si cambia in Show ▸ Esporta MIDI) ||| Sync: tim
 Sincronia: una nota per scena (si cambia in Show ▸ Esporta MIDI) ||| Sync: one note per scene (change it in Show ▸ Export MIDI)
 MIDI Stop: lo show continua fino all'ultima scena ||| MIDI Stop: the show goes on to its last scene
 Nota {} (stop): lo show continua fino all'ultima scena ||| Note {0} (stop): the show goes on to its last scene
+Programmato nelle scene ||| Programmed in the scenes
+Auto: luce frontale ||| Auto: front light
+Auto: colori della scena ||| Auto: colours of the scene
+Auto: colori abbinati ||| Auto: matching colours
+«Nelle scene»: un gruppo automatico prende in ogni scena la luce dagli altri gruppi (la luce frontale, gli stessi colori o colori abbinati), così i fari aggiunti in un locale funzionano con lo show già programmato. ||| “In the scenes”: an automatic group takes its light in every scene from the other groups (front light, the same colours or matching colours), so lights added at a venue work with the show already programmed.
+Nelle scene: programmato scena per scena, o automatico (segue l'intensità e i colori degli altri gruppi in ogni scena, anche quando li cambi) ||| In the scenes: programmed scene by scene, or automatic (follows the intensity and colours of the other groups in every scene, also when you change them)
+Gruppo programmato: nelle scene ha la luce che aveva in automatico, da cambiare scena per scena. ||| Group programmed: in the scenes it has the light it had in automatic, to change scene by scene.
+Nessuna scena accendeva {}: ora segue le scene in automatico (si cambia in Fari e palco › Gruppi › Nelle scene). ||| No scene lit {0}: it now follows the scenes automatically (change it in Lights & stage › Groups › In the scenes).
+{}  ({} fari) — {} ||| {0}  ({1} lights) — {2}
+Prende la luce dagli altri gruppi della scena. Per programmarlo scena per scena: Fari e palco › Gruppi › Nelle scene › Programmato. ||| Takes its light from the other groups of the scene. To program it scene by scene: Lights & stage › Groups › In the scenes › Programmed.

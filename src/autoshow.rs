@@ -473,7 +473,7 @@ impl Layout {
 
 /// Another group of the same kind: the colours of the palette in another
 /// order and, every other group, a matching but different movement.
-fn vary(l: &GroupLook, var: usize) -> GroupLook {
+pub(crate) fn vary(l: &GroupLook, var: usize) -> GroupLook {
     let mut l = l.clone();
     if var == 0 {
         return l;
@@ -809,7 +809,8 @@ pub fn claude_prompt(song: &Song, project: &Project, catalog: &[FixtureDef]) -> 
     let mut groups = vec![];
     for g in &project.groups {
         let members: Vec<&FixtureInstance> = project.fixtures.iter().filter(|f| f.group == g.id).collect();
-        if members.is_empty() {
+        // the automatic groups take their look from the others
+        if members.is_empty() || g.scenes.is_auto() {
             continue;
         }
         let types: Vec<String> = members

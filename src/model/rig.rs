@@ -46,6 +46,53 @@ impl GroupKind {
     }
 }
 
+/// Where the look of a group in the scenes comes from: programmed scene by scene, or made
+/// on the fly from the other groups of every scene (see `crate::follow`). The automatic
+/// ones let lights added for one venue (front PARs, washes above the band, LED bars) work
+/// with a show programmed without them, and follow it when it is edited.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default, Hash)]
+pub enum SceneMode {
+    /// Not decided yet: programmed, until lights come into a group that no scene lights
+    /// (see `Project::settle_scene_modes`).
+    #[default]
+    Unset,
+    Programmed,
+    /// Steady warm white, as bright as the scene: the band is seen.
+    Front,
+    /// The colours (and the effect) of the scene.
+    Same,
+    /// Colours that go well with those of the scene (near tones).
+    Matching,
+}
+
+impl SceneMode {
+    pub const CHOICES: [SceneMode; 4] = [SceneMode::Programmed, SceneMode::Front, SceneMode::Same, SceneMode::Matching];
+    pub fn label(self) -> &'static str {
+        match self {
+            SceneMode::Unset | SceneMode::Programmed => ts("Programmato nelle scene"),
+            SceneMode::Front => ts("Auto: luce frontale"),
+            SceneMode::Same => ts("Auto: colori della scena"),
+            SceneMode::Matching => ts("Auto: colori abbinati"),
+        }
+    }
+    pub fn is_auto(self) -> bool {
+        !matches!(self, SceneMode::Unset | SceneMode::Programmed)
+    }
+    /// The automatic mode a group of this kind takes when its lights are dark in every
+    /// scene (blinders and strobes are for the hits: they stay programmed).
+    pub fn auto_for(kind: GroupKind) -> SceneMode {
+        match kind {
+            GroupKind::FrontWash => SceneMode::Front,
+            GroupKind::Blinders | GroupKind::Strobes => SceneMode::Programmed,
+            _ => SceneMode::Same,
+        }
+    }
+}
+
+fn is_unset(m: &SceneMode) -> bool {
+    *m == SceneMode::Unset
+}
+
 /// A group of fixtures the show is programmed on. The first ones (ids 0..8)
 /// are the default groups, one per kind, so older shows keep working.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -56,6 +103,8 @@ pub struct GroupDef {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub kind: GroupKind,
+    #[serde(default, skip_serializing_if = "is_unset")]
+    pub scenes: SceneMode,
 }
 
 impl GroupDef {
@@ -69,7 +118,7 @@ impl GroupDef {
 }
 
 pub fn default_groups() -> Vec<GroupDef> {
-    GroupKind::ALL.iter().enumerate().map(|(i, k)| GroupDef { id: i as u32, name: String::new(), kind: *k }).collect()
+    GroupKind::ALL.iter().enumerate().map(|(i, k)| GroupDef { id: i as u32, name: String::new(), kind: *k, scenes: SceneMode::Unset }).collect()
 }
 
 /// Group ids are below this (a damaged file cannot ask for a huge number of looks).

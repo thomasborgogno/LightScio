@@ -377,9 +377,11 @@ impl App {
             lanes::draw_wave(&painter_c, x0, rect.right(), &xt, dur, y_tr + h_tr * row as f32, h_tr, peaks, &tr.env, role_color(tr.role));
         }
 
-        // cues, coloured like the main backlight group
+        // cues, coloured like the main backlight group (a programmed one, not only for hits)
         let p = &self.project;
-        let used = |g: &&GroupDef| p.fixtures.iter().any(|f| f.group == g.id);
+        let used = |g: &&GroupDef| {
+            !g.scenes.is_auto() && !matches!(g.kind, GroupKind::Blinders | GroupKind::Strobes) && p.fixtures.iter().any(|f| f.group == g.id)
+        };
         let color_group = p.groups.iter().filter(used).find(|g| g.kind == GroupKind::BackWash).or_else(|| p.groups.iter().find(used)).map(|g| g.id as usize).unwrap_or(GroupKind::BackWash.idx());
         let mut cue_boxes: Vec<(usize, Rect)> = vec![];
         let sel_link = match self.sel {

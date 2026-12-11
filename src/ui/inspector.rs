@@ -52,6 +52,8 @@ struct GroupRow {
     /// Range of the scene's tilt as the editor shows it (0 = level towards the audience,
     /// 90 = vertical): from the lowest its heads reach towards the audience to backwards.
     tilt_range: (f32, f32),
+    /// Automatic groups take their look from the others (`crate::follow`): not edited here.
+    scenes: SceneMode,
 }
 
 /// Lowest and highest tilt of the scene editor (0 = level towards the audience, 90 = vertical,
@@ -497,16 +499,16 @@ impl App {
                 let wheel = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).find(|d| !d.color_wheel.is_empty() && !d.has_rgb()).map(|d| d.color_wheel.iter().map(|s| s.color).collect::<Vec<_>>()).unwrap_or_default();
                 let defs: Vec<&FixtureDef> = members.iter().filter_map(|f| self.project.def(&self.catalog, &f.def_id)).collect();
                 let prism = (defs.iter().any(|d| d.has_prism()), defs.iter().any(|d| d.prism_rotates()));
-                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism, tilt_range: tilt_range(&defs) }
+                GroupRow { id: g.id, name: g.label(), count: members.len(), moving, positions, gobos, wheel, prism, tilt_range: tilt_range(&defs), scenes: g.scenes }
             })
             .collect();
         let pos_names: Vec<(u32, String)> = self.project.positions.iter().map(|p| (p.id, p.name.clone())).collect();
-        // groups that have lights, and are not only for hits (blinders, strobes)
+        // groups that have lights, and are not only for hits (blinders, strobes) nor automatic
         let lit: Vec<usize> = self
             .project
             .groups
             .iter()
-            .filter(|g| !matches!(g.kind, GroupKind::Blinders | GroupKind::Strobes) && self.project.fixtures.iter().any(|f| f.group == g.id))
+            .filter(|g| !matches!(g.kind, GroupKind::Blinders | GroupKind::Strobes) && !g.scenes.is_auto() && self.project.fixtures.iter().any(|f| f.group == g.id))
             .map(|g| g.id as usize)
             .collect();
         LookRows { groups, pos_names, lit }
@@ -558,8 +560,13 @@ pub fn quick_edits_ui(ui: &mut egui::Ui, c: &mut Cue, rows: &LookRows, regen: Op
 /// `key` tells this scene apart from the others (for the confirmations).
 pub fn groups_ui(ui: &mut egui::Ui, c: &mut Cue, rows: &LookRows, show_all: bool, key: u64) {
         let dark = c.dark;
-        for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism, tilt_range } in rows.groups.iter().filter(|_| !dark) {
+        for GroupRow { id: gid, name: gname, count, moving, positions, gobos, wheel, prism, tilt_range, scenes } in rows.groups.iter().filter(|_| !dark) {
             if *count == 0 && !show_all {
+                continue;
+            }
+            if scenes.is_auto() {
+                ui.label(RichText::new(crate::i18n::t(&format!("{}  ({} fari) — {}", gname, count, scenes.label()))).color(Color32::GRAY))
+                    .on_hover_text(ts("Prende la luce dagli altri gruppi della scena. Per programmarlo scena per scena: Fari e palco › Gruppi › Nelle scene › Programmato."));
                 continue;
             }
             let Some(look) = c.looks.get_mut(*gid as usize) else { continue };

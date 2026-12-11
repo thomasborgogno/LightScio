@@ -219,7 +219,7 @@ impl Project {
             if self.group(id).is_none() {
                 let kind = GroupKind::ALL.get(id as usize).copied().unwrap_or(GroupKind::Extra);
                 let name = if (id as usize) < GroupKind::ALL.len() { String::new() } else { crate::i18n::t(&format!("Gruppo {}", id)) };
-                self.groups.push(GroupDef { id, name, kind });
+                self.groups.push(GroupDef { id, name, kind, scenes: SceneMode::Unset });
             }
         }
         self.next_group_id = self.next_group_id.max(self.groups.iter().map(|g| g.id + 1).max().unwrap_or(0));
@@ -298,7 +298,7 @@ impl Project {
         let next = self.next_group_id.max(self.groups.iter().map(|g| g.id + 1).max().unwrap_or(0));
         let id = if next < MAX_GROUPS { next } else { (0..MAX_GROUPS).find(|i| self.group(*i).is_none()).unwrap_or(MAX_GROUPS - 1) };
         self.next_group_id = id + 1;
-        self.groups.push(GroupDef { id, name, kind });
+        self.groups.push(GroupDef { id, name, kind, scenes: SceneMode::Unset });
         let slots = self.look_slots();
         for s in &mut self.songs {
             for c in &mut s.cues {
@@ -306,6 +306,32 @@ impl Project {
             }
         }
         id
+    }
+    /// Decide where the look of the groups not decided yet (`SceneMode::Unset`) comes from,
+    /// once they have lights: automatic when the show is already programmed and no scene
+    /// lights them (lights added to a show programmed without them), else programmed (also
+    /// all of them while no scene lights anything: the show is still to be programmed).
+    /// The ids of the groups that became automatic.
+    pub fn settle_scene_modes(&mut self) -> Vec<u32> {
+        let pending: Vec<usize> = (0..self.groups.len())
+            .filter(|&i| self.groups[i].scenes == SceneMode::Unset && self.fixtures.iter().any(|f| f.group == self.groups[i].id))
+            .collect();
+        if pending.is_empty() {
+            return vec![];
+        }
+        let cues: Vec<&Cue> = self.songs.iter().flat_map(|s| &s.cues).filter(|c| !c.dark).collect();
+        let programmed = cues.iter().any(|c| c.looks.iter().any(|l| l.intensity > 0.0));
+        let mut auto = vec![];
+        for i in pending {
+            let id = self.groups[i].id;
+            let lit = cues.iter().any(|c| c.looks.get(id as usize).is_some_and(|l| l.intensity > 0.0));
+            let mode = if lit || !programmed { SceneMode::Programmed } else { SceneMode::auto_for(self.groups[i].kind) };
+            if mode.is_auto() {
+                auto.push(id);
+            }
+            self.groups[i].scenes = mode;
+        }
+        auto
     }
     /// Remove an empty group; its look in every scene goes back to "off".
     pub fn remove_group(&mut self, id: u32) {
