@@ -190,6 +190,11 @@ body:not(.admin) nav, body:not(.admin) .admin-only { display: none !important; }
         <div class="row"><select class="grow" id="dmxPort"></select><button class="icon" data-cmd="refresh_ports" title="⟳">⟳</button></div></label>
       <div class="row"><button class="primary grow" id="dmxGo"></button></div>
     </div>
+    <div class="card">
+      <h2 id="pcTitle"></h2>
+      <label class="switch"><input type="checkbox" id="rackMode"><span data-t>Modalità rack</span></label>
+      <div class="muted" data-t>Per il computer nel rack, che fa solo lo show: niente anteprima 3D (Live, Show, Fari e palco), niente monitor DMX, niente audio (caricamento, anteprima, analisi) e la finestra si aggiorna poche volte al secondo. Le luci in uscita non cambiano. Vale solo per questo computer: salva il progetto per ricordarlo.</div>
+    </div>
   </section>
 
   <!-- LIGHTS -->
@@ -405,6 +410,8 @@ const EN = {
   "Salva una copia…": "Save a copy…", "Nome della copia": "Name of the copy", "Salva la copia": "Save the copy", "Non ora": "Not now",
   "La copia va nella stessa cartella e da qui in poi lavori su quella.": "The copy goes in the same folder and from now on you work on it.",
   "Interfaccia USB-DMX Open DMX / FTDI": "Open DMX / FTDI USB-DMX interface",
+  "Computer di LightSciò ({})": "LightSciò computer ({})", "Modalità rack": "Rack mode",
+  "Per il computer nel rack, che fa solo lo show: niente anteprima 3D (Live, Show, Fari e palco), niente monitor DMX, niente audio (caricamento, anteprima, analisi) e la finestra si aggiorna poche volte al secondo. Le luci in uscita non cambiano. Vale solo per questo computer: salva il progetto per ricordarlo.": "For the computer in the rack, which only runs the show: no 3D preview (Live, Show, Lights & stage), no DMX monitor, no audio (loading, preview, analysis) and the window refreshes a few times a second. The lights sent out do not change. It applies to this computer only: save the project to remember it.",
   "📤 Sostituisci il progetto…": "📤 Replace the project…", "Sostituisci il progetto": "Replace the project",
   "File del progetto (.luci)": "Project file (.luci)", "Codice admin, per confermare": "Admin code, to confirm", "Sostituisci": "Replace",
   "Il file scelto prende il posto del progetto aperto su LightSciò e sovrascrive «{}». Le modifiche non salvate vanno perse. Restano le porte MIDI e DMX di questo computer ({}).": "The chosen file takes the place of the project open in LightSciò and overwrites “{}”. Unsaved changes are lost. The MIDI and DMX ports of this computer ({}) stay.",
@@ -492,6 +499,9 @@ function render() {
   $("dmxGo").textContent = L.dmx_on ? T("Scollega") : T("▶ Collega");
   $("dmxGo").className = L.dmx_on ? "grow" : "primary grow";
   $("dmxGo").disabled = !L.dmx_on && !(D.ports || []).length;
+  // the computer of LightSciò
+  $("pcTitle").textContent = T("Computer di LightSciò ({})", S.computer || "?");
+  $("rackMode").checked = !!S.rack_mode;
   renderLights();
   $("headsCard").style.display = (S.lights || []).some(l => l.moving) ? "" : "none";
   // test without player
@@ -773,6 +783,7 @@ $("stdOff").onclick = () => cmd({ cmd: "standard", which: null });
 document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => cmd({ cmd: b.dataset.cmd }));
 for (const id of ["midiPort", "dmxPort"]) $(id).onchange = () => $(id).dataset.user = "1";
 $("midiChannel").onchange = e => cmd({ cmd: "midi_channel", channel: Number(e.target.value) });
+$("rackMode").onchange = e => cmd({ cmd: "rack_mode", on: e.target.checked });
 $("midiGo").onclick = () => {
   if (S.midi.connected) cmd({ cmd: "midi_disconnect" });
   else { cmd({ cmd: "midi_connect", port: $("midiPort").value }); $("midiPort").dataset.user = ""; }

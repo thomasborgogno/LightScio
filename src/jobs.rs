@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Label (start) of the jobs that only mix the audio again.
-const REMIX: &str = "Aggiorno l'ascolto di";
+pub(crate) const REMIX: &str = "Aggiorno l'ascolto di";
 
 pub enum JobResult {
     Loaded {
@@ -130,6 +130,10 @@ impl App {
     }
 
     fn spawn_load(&mut self, song: usize, analyze: bool, remix: bool) {
+        if self.project.settings.rack_mode() {
+            self.status = ts("Modalità rack: l'audio non si carica né si analizza su questo computer (si toglie nella scheda Live)").into();
+            return;
+        }
         let Some(s) = self.project.songs.get(song) else {
             return;
         };

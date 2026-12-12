@@ -24,7 +24,14 @@ impl App {
             let avail = ui.available_size();
             let stage_h = (avail.y * self.project.view.stage_frac).clamp(80.0, (avail.y - 160.0).max(80.0));
             let t = self.now();
-            if let Some(stage::StageClick::Fixture(id)) = stage::draw_perspective(ui, vec2(avail.x, stage_h), &self.project, &self.catalog, &self.states, self.sel_fixture, t, None, &[], &mut self.gobos) {
+            if self.project.settings.rack_mode() {
+                ui.allocate_ui(vec2(avail.x, stage_h), |ui| {
+                    ui.set_min_size(vec2(avail.x, stage_h));
+                    ui.centered_and_justified(|ui| {
+                        ui.label(RichText::new(ts("Modalità rack: anteprima 3D non disegnata su questo computer (si toglie nella scheda Live). Le luci in uscita non cambiano.")).color(Color32::GRAY));
+                    });
+                });
+            } else if let Some(stage::StageClick::Fixture(id)) = stage::draw_perspective(ui, vec2(avail.x, stage_h), &self.project, &self.catalog, &self.states, self.sel_fixture, t, None, &[], &mut self.gobos) {
                 let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
                 self.select_fixture(id, add);
             }
@@ -176,6 +183,8 @@ impl App {
                 if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).changed() {
                     self.player.set_volume(v);
                 }
+            } else if self.project.settings.rack_mode() {
+                ui.label(RichText::new(ts("Modalità rack: audio disattivato su questo computer")).color(Color32::GRAY));
             } else if self.cur_song().map(|s| !s.tracks.is_empty()).unwrap_or(false) {
                 if self.job_running("Carico") || self.job_running("Analisi") {
                     ui.spinner();

@@ -61,6 +61,8 @@ pub enum WebCmd {
     RefreshPorts,
     DmxConnect(String),
     DmxDisconnect,
+    /// Rack mode on the computer of LightSciò (see `DevicePorts::rack_mode`).
+    RackMode(bool),
     CalibStart(Vec<u32>),
     CalibAnswer(PanHome),
     CalibCancel,
@@ -320,6 +322,7 @@ pub fn parse_cmd(v: &Value) -> Result<WebCmd, String> {
         "refresh_ports" => WebCmd::RefreshPorts,
         "dmx_connect" => WebCmd::DmxConnect(get_str(v, "port")?),
         "dmx_disconnect" => WebCmd::DmxDisconnect,
+        "rack_mode" => WebCmd::RackMode(v.get("on").and_then(|x| x.as_bool()).ok_or("on missing")?),
         "calib_start" => WebCmd::CalibStart(get_ids(v)),
         "calib_answer" => WebCmd::CalibAnswer(serde_json::from_value(v.get("dir").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?),
         "calib_cancel" => WebCmd::CalibCancel,

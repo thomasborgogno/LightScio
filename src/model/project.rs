@@ -22,12 +22,18 @@ impl Default for ViewSettings {
     }
 }
 
-/// The MIDI input and the DMX interface used on one computer.
+/// What belongs to one computer: the MIDI input, the DMX interface and how the Live tab
+/// is drawn there.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct DevicePorts {
     pub midi: String,
     pub dmx: String,
+    /// Rack mode: this computer (the one in the rack) only runs the show. No 3D preview in
+    /// any tab, no DMX monitor, no audio (no loading, preview, analysis), the window refreshed
+    /// a few times a second. The DMX output renders on its own thread: the lights are the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rack_mode: bool,
 }
 
 /// Name of this computer: the key of its ports in `Settings::device_ports`.
@@ -125,7 +131,7 @@ impl Default for Settings {
 impl Settings {
     /// The ports remembered for `computer` (those of an older file if it has none).
     pub fn ports_on(&self, computer: &str) -> DevicePorts {
-        self.device_ports.get(computer).cloned().unwrap_or_else(|| DevicePorts { midi: self.midi_port.clone(), dmx: self.dmx_port.clone() })
+        self.device_ports.get(computer).cloned().unwrap_or_else(|| DevicePorts { midi: self.midi_port.clone(), dmx: self.dmx_port.clone(), ..Default::default() })
     }
     /// The ports remembered for this computer.
     pub fn ports(&self) -> DevicePorts {
@@ -143,6 +149,13 @@ impl Settings {
     /// Remember the DMX interface used on this computer.
     pub fn set_dmx_port(&mut self, port: String) {
         self.set_ports_on(computer_name(), |p| p.dmx = port);
+    }
+    /// Rack mode on this computer (see `DevicePorts::rack_mode`).
+    pub fn rack_mode(&self) -> bool {
+        self.ports().rack_mode
+    }
+    pub fn set_rack_mode(&mut self, on: bool) {
+        self.set_ports_on(computer_name(), |p| p.rack_mode = on);
     }
 }
 

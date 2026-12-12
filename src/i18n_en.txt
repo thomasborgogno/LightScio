@@ -483,6 +483,11 @@ Nessuna porta seriale trovata: collega l'interfaccia USB-DMX e premi ⟳. Su Win
 Test: tutti i canali al 100% ||| Test: all channels at 100%
 Intensità generale ||| Master intensity
 Monitor universo DMX (512 canali) ||| DMX universe monitor (512 channels)
+Modalità rack su questo computer ({}) ||| Rack mode on this computer ({})
+Per il computer nel rack, che fa solo lo show: niente anteprima 3D (Live, Show, Fari e palco), niente monitor DMX, niente audio (caricamento, anteprima, analisi) e la finestra si aggiorna poche volte al secondo. Le luci in uscita non cambiano. Vale solo per questo computer e si ricorda con il progetto (salva per tenerlo). ||| For the computer in the rack, which only runs the show: no 3D preview (Live, Show, Lights & stage), no DMX monitor, no audio (loading, preview, analysis) and the window refreshes a few times a second. The lights sent out do not change. It applies to this computer only and is remembered with the project (save to keep it).
+Modalità rack: anteprima 3D non disegnata su questo computer (si toglie nella scheda Live). Le luci in uscita non cambiano. ||| Rack mode: 3D preview not drawn on this computer (turn it off in the Live tab). The lights sent out do not change.
+Modalità rack: audio disattivato su questo computer ||| Rack mode: audio off on this computer
+Modalità rack: l'audio non si carica né si analizza su questo computer (si toglie nella scheda Live) ||| Rack mode: audio is not loaded or analysed on this computer (turn it off in the Live tab)
 libero ||| free
 ● IN ONDA ||| ● ON AIR
 ■ FERMO ||| ■ STOPPED

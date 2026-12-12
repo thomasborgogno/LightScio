@@ -123,6 +123,7 @@ impl App {
                 crate::live::lock(&self.shared).dmx.port = Some(port);
             }
             WebCmd::DmxDisconnect => crate::live::lock(&self.shared).dmx.port = None,
+            WebCmd::RackMode(on) => self.set_rack_mode(on),
             WebCmd::CalibStart(ids) => {
                 let heads: Vec<u32> = ids
                     .into_iter()
@@ -233,7 +234,7 @@ impl App {
     }
 
     /// The project sent from the page takes the place of the open one and is saved over its
-    /// file. What belongs to this computer stays: its MIDI / DMX ports, the web app being on
+    /// file. What belongs to this computer stays: its MIDI / DMX ports and rack mode, the web app being on
     /// (the page would lose LightSciò) and the audio files found here.
     fn web_replace_project(&mut self, mut p: Project) {
         let old = &self.project;
@@ -247,7 +248,7 @@ impl App {
         }
         if !p.settings.device_ports.contains_key(here) {
             let ports = old.settings.ports();
-            if !ports.midi.is_empty() || !ports.dmx.is_empty() {
+            if ports != DevicePorts::default() {
                 p.settings.device_ports.insert(here.to_string(), ports);
             }
         }
@@ -380,6 +381,7 @@ impl App {
             "unsaved": self.web_dirty.0,
             "can_save": self.path.is_some(),
             "computer": computer_name(),
+            "rack_mode": self.project.settings.rack_mode(),
             "new_name": t(&format!("{} (copia)", self.project.name)),
             "midi": {
                 "connected": self.midi.conn.is_some(),

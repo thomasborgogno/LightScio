@@ -322,6 +322,14 @@ impl App {
                     self.sel_set = set;
                     self.patch_drag = drag;
                 }
+                StageMode::Perspective if self.project.settings.rack_mode() => {
+                    ui.allocate_ui(vec2(avail.x, avail.y - 24.0), |ui| {
+                        ui.set_min_size(vec2(avail.x, avail.y - 24.0));
+                        ui.centered_and_justified(|ui| {
+                            ui.label(RichText::new(ts("Modalità rack: anteprima 3D non disegnata su questo computer (si toglie nella scheda Live). Le luci in uscita non cambiano.")).color(Color32::GRAY));
+                        });
+                    });
+                }
                 StageMode::Perspective => {
                     // with a position open, a click on the stage aims the heads there
                     let editing = self.show_positions && self.pos_sel.and_then(|id| self.project.position(id)).is_some();

@@ -80,6 +80,15 @@ impl App {
             ui.separator();
             self.ui_web_remote(ui);
             ui.separator();
+            let mut rack = self.project.settings.rack_mode();
+            if ui
+                .checkbox(&mut rack, crate::i18n::t(&format!("Modalità rack su questo computer ({})", computer_name())))
+                .on_hover_text(ts("Per il computer nel rack, che fa solo lo show: niente anteprima 3D (Live, Show, Fari e palco), niente monitor DMX, niente audio (caricamento, anteprima, analisi) e la finestra si aggiorna poche volte al secondo. Le luci in uscita non cambiano. Vale solo per questo computer e si ricorda con il progetto (salva per tenerlo)."))
+                .changed()
+            {
+                self.set_rack_mode(rack);
+            }
+            ui.separator();
             ui.horizontal(|ui| {
                 ui.label(RichText::new(ts("Prova senza player:")).strong());
             });
@@ -200,6 +209,9 @@ impl App {
                 ui.add(egui::Slider::new(&mut self.project.settings.master, 0.0..=1.0));
             });
             ui.separator();
+            if self.project.settings.rack_mode() {
+                return;
+            }
             ui.label(RichText::new(ts("Monitor universo DMX (512 canali)")).strong());
             let uni = self.shared.lock().map(|s| s.universe).unwrap_or([0; 512]);
             let cols = 16usize;
@@ -269,6 +281,11 @@ impl App {
                     self.stop();
                 }
             });
+            if self.project.settings.rack_mode() {
+                ui.add_space(24.0);
+                ui.label(RichText::new(ts("Modalità rack: anteprima 3D non disegnata su questo computer (si toglie nella scheda Live). Le luci in uscita non cambiano.")).color(Color32::GRAY));
+                return;
+            }
             let avail = ui.available_size();
             let t = self.now();
             stage::draw_perspective(ui, vec2(avail.x, avail.y - 6.0), &self.project, &self.catalog, &self.states, None, t, None, &[], &mut self.gobos);

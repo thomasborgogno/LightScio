@@ -651,11 +651,8 @@ impl App {
             Some((a, b)) if pos < a || pos >= b - 0.05 => a,
             _ => pos,
         };
-        // without audio files on this computer the lights still run (silent show)
-        let has_tracks = self
-            .cur_song()
-            .map(crate::relink::song_has_audio)
-            .unwrap_or(false);
+        // without audio files on this computer (or in rack mode) the lights still run (silent show)
+        let has_tracks = !self.project.settings.rack_mode() && self.cur_song().map(crate::relink::song_has_audio).unwrap_or(false);
         if self.audio_for != Some(self.song) && has_tracks {
             // audio not in memory yet (e.g. project just reopened): load it, then start
             if !self.job_running("Carico") && !self.job_running("Analisi") {
@@ -679,6 +676,18 @@ impl App {
             s.transport.song = self.song;
             s.transport.play_from(pos, Instant::now(), false);
             self.last_gen = s.transport.gen;
+        }
+    }
+    /// Rack mode on this computer (see `DevicePorts::rack_mode`): turning it on lets go of the
+    /// preview audio and of the audio being loaded or analysed. The show goes on.
+    pub fn set_rack_mode(&mut self, on: bool) {
+        self.project.settings.set_rack_mode(on);
+        if on {
+            self.player.stop();
+            self.player.set_buffer(None);
+            self.audio_for = None;
+            self.pending_play = None;
+            self.jobs.retain(|j| !(j.label.starts_with("Carico") || j.label.starts_with("Analisi") || j.label.starts_with(crate::jobs::REMIX)));
         }
     }
     pub fn pause(&mut self) {
@@ -849,10 +858,7 @@ impl App {
 
     /// Play the preview between two times (listening to one part of the song).
     pub fn play_range(&mut self, from: f64, until: Option<f64>) {
-        let has_tracks = self
-            .cur_song()
-            .map(crate::relink::song_has_audio)
-            .unwrap_or(false);
+        let has_tracks = !self.project.settings.rack_mode() && self.cur_song().map(crate::relink::song_has_audio).unwrap_or(false);
         if self.audio_for != Some(self.song) && has_tracks {
             if !self.job_running("Carico") && !self.job_running("Analisi") {
                 self.start_load(self.song, false);
@@ -1057,7 +1063,10 @@ impl eframe::App for App {
                 self.start_load(self.song, false);
             }
         }
-        self.compute_states();
+        // rack mode: only the plan seen from above still shows the states of the lights
+        if !self.project.settings.rack_mode() || (self.tab == Tab::Rig && self.stage_mode == StageMode::Plan) {
+            self.compute_states();
+        }
         self.top_bar(ctx);
         self.ui_update_banner(ctx);
         // flash buttons put their channels back every frame while they are held
@@ -1088,7 +1097,9 @@ impl eframe::App for App {
         self.settle_scene_modes();
         self.sync_aim_preview();
         let busy = self.is_playing() || !self.jobs.is_empty() || self.midi.conn.is_some();
-        if busy {
+        // rack mode: the status and the time a few times a second are enough (the DMX output
+        // and the MIDI have their own threads, the web app asks for a frame when it sends something)
+        if busy && !self.project.settings.rack_mode() {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(250));
